@@ -1080,7 +1080,7 @@ function createSplashScreen() {
     setTimeout(showSplashScreen, 500)
 
     logStartupEvent("Loading splash screen")
-    splashScreen.loadFile(path.join(app.getAppPath(), "src/splash.html"))
+    splashScreen.loadFile(path.join(app.getAppPath(), "src/splash.html"), { query: { version: app.getVersion() } })
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1197,10 +1197,6 @@ app.whenReady().then(async () => {
         return
     }
     if (_development) {
-        denshiSettings.openInBackground = false
-    }
-    // Disregard openInBackground on Linux
-    if (process.platform === "linux") {
         denshiSettings.openInBackground = false
     }
     logger.settings.info("Loaded", denshiSettings)

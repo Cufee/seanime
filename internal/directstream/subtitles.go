@@ -171,7 +171,10 @@ func (s *BaseStream) subtitleSourceStartTime() float64 {
 	return delivery.SourceStartTime()
 }
 
-func (s *BaseStream) shouldSendSubtitleEvent(event *mkvparser.SubtitleEvent, generation int64) bool {
+// cacheSubtitleEvent records an extracted event and reports whether it belongs
+// to the current extraction generation. Duplicates are filtered when sent, so
+// an event cached by a batch that was cancelled before sending is still sent.
+func (s *BaseStream) cacheSubtitleEvent(event *mkvparser.SubtitleEvent, generation int64) bool {
 	if event == nil {
 		return false
 	}
@@ -181,12 +184,10 @@ func (s *BaseStream) shouldSendSubtitleEvent(event *mkvparser.SubtitleEvent, gen
 	if generation != s.subtitleGeneration.Load() {
 		return false
 	}
-	if s.subtitleEventCache == nil {
-		return true
+	if s.subtitleEventCache != nil {
+		s.subtitleEventCache.LoadOrStore(subtitleEventId(event), event)
 	}
-
-	_, loaded := s.subtitleEventCache.LoadOrStore(subtitleEventId(event), event)
-	return !loaded
+	return true
 }
 
 func (s *BaseStream) sendSubtitleEvents(ctx context.Context, stream Stream, events []*mkvparser.SubtitleEvent, config subtitleFlushConfig, request subtitleRequest) bool {
@@ -212,6 +213,31 @@ func (s *BaseStream) sendSubtitleEvents(ctx context.Context, stream Stream, even
 		return false
 	}
 
+	if s.subtitleSentEvents == nil || s.subtitleLastSentGen != request.generation {
+		s.subtitleSentEvents = make(map[string]struct{})
+	}
+	batch := make([]*mkvparser.SubtitleEvent, 0, len(events))
+	ids := make([]string, 0, len(events))
+	seen := make(map[string]struct{}, len(events))
+	for _, event := range events {
+		if event == nil {
+			continue
+		}
+		id := subtitleEventId(event)
+		if _, ok := s.subtitleSentEvents[id]; ok {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+		batch = append(batch, event)
+	}
+	if len(batch) == 0 {
+		return true
+	}
+
 	if !s.subtitleLastSent.IsZero() && s.subtitleLastSentGen == request.generation && config.minSendInterval > 0 {
 		if !s.waitForSubtitleSend(ctx, config.minSendInterval) {
 			return false
@@ -221,7 +247,10 @@ func (s *BaseStream) sendSubtitleEvents(ctx context.Context, stream Stream, even
 		}
 	}
 
-	s.manager.nativePlayer.SubtitleEventsWithGen(stream.ClientId(), subtitleEventsForPlayback(events, s.subtitleSourceStartTime()), request.playbackID, request.generation, request.seekTime)
+	s.manager.nativePlayer.SubtitleEventsWithGen(stream.ClientId(), subtitleEventsForPlayback(batch, s.subtitleSourceStartTime()), request.playbackID, request.generation, request.seekTime)
+	for _, id := range ids {
+		s.subtitleSentEvents[id] = struct{}{}
+	}
 	s.subtitleLastSentGen = request.generation
 	s.subtitleLastSent = time.Now()
 	return true
@@ -631,7 +660,7 @@ func (s *BaseStream) startSubtitleStreamP(stream Stream, playbackCtx context.Con
 				if subtitle != nil {
 					onFirstEventSent()
 					setLastSubtitleEvent(subtitle)
-					if !s.shouldSendSubtitleEvent(subtitle, request.generation) {
+					if !s.cacheSubtitleEvent(subtitle, request.generation) {
 						continue
 					}
 
