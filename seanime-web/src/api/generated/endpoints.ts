@@ -2316,6 +2316,31 @@ export const API_ENDPOINTS = {
             methods: ["DELETE"],
             endpoint: "/api/v1/auto-select/profile",
         },
+        /**
+         *  @description
+         *  Route returns the per-anime autoselect filter.
+         *  Returns the per-anime autoselect filter overrides for a media entry if configured.
+         */
+        GetAutoSelectMediaFilter: {
+            key: "TORRENT-SEARCH-get-auto-select-media-filter",
+            methods: ["GET"],
+            endpoint: "/api/v1/auto-select/media-filter/{id}",
+        },
+        /**
+         *  @description
+         *  Route creates or updates a per-anime autoselect filter.
+         *  Saves per-anime autoselect filter overrides for a media entry. Empty filters remove the override.
+         */
+        SaveAutoSelectMediaFilter: {
+            key: "TORRENT-SEARCH-save-auto-select-media-filter",
+            methods: ["POST"],
+            endpoint: "/api/v1/auto-select/media-filter",
+        },
+        DeleteAutoSelectMediaFilter: {
+            key: "TORRENT-SEARCH-delete-auto-select-media-filter",
+            methods: ["DELETE"],
+            endpoint: "/api/v1/auto-select/media-filter/{id}",
+        },
     },
     TORRENTSTREAM: {
         /**

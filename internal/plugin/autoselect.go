@@ -94,13 +94,11 @@ func (p *autoSelectBindings) search(media *anilist.BaseAnime, episodeNumber int)
 		goja_bindings.PanicThrowErrorString(p.vm, "database not set")
 	}
 
-	profile, err := db_bridge.GetAutoSelectProfile(database)
-	if err != nil {
-		goja_bindings.PanicThrowError(p.vm, err)
+	mediaId := 0
+	if media != nil {
+		mediaId = media.GetID()
 	}
-	if profile == nil {
-		profile = &anime.AutoSelectProfile{}
-	}
+	profile := db_bridge.ResolveAutoSelectProfile(database, mediaId, "")
 
 	go func() {
 		res, err := autoSelect.Search(context.Background(), media, episodeNumber, profile)

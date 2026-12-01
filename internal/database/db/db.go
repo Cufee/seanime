@@ -93,6 +93,7 @@ func migrateTables(db *gorm.DB) error {
 		&models.Mal{},
 		&models.ScanSummary{},
 		&models.AutoSelectProfile{},
+		&models.AutoSelectMediaFilter{},
 		&models.AutoDownloaderRule{},
 		&models.AutoDownloaderProfile{},
 		&models.AutoDownloaderItem{},

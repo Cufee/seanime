@@ -1420,6 +1420,32 @@ export type Anime_AutoDownloaderRuleTitleComparisonType = "contains" | "likely"
  * - Filename: autoselect_types.go
  * - Package: anime
  */
+export type Anime_AutoSelectMediaFilter = {
+    dbId: number
+    mediaId: number
+    /**
+     * "" inherits global, "any" clears global dub filter, else language code
+     */
+    dubLanguage?: string
+    multipleAudioPreference?: Anime_AutoSelectPreference
+    multipleSubsPreference?: Anime_AutoSelectPreference
+    batchPreference?: Anime_AutoSelectPreference
+    bestReleasePreference?: Anime_AutoSelectPreference
+    providers?: Array<string>
+    releaseGroups?: Array<string>
+    resolutions?: Array<string>
+    includeTerms?: Array<string>
+    excludeTerms?: Array<string>
+    minSeeders?: number
+    minSize?: string
+    maxSize?: string
+}
+
+/**
+ * - Filepath: internal/library/anime/autoselect_types.go
+ * - Filename: autoselect_types.go
+ * - Package: anime
+ */
 export type Anime_AutoSelectPreference = "neutral" | "prefer" | "avoid" | "only" | "never"
 
 /**
@@ -1442,9 +1468,17 @@ export type Anime_AutoSelectProfile = {
      */
     resolutions?: Array<string>
     /**
+     * Required terms; comma-separated entries act as OR alternatives
+     */
+    includeTerms?: Array<string>
+    /**
      * Can exclude terms like "CamRip"
      */
     excludeTerms?: Array<string>
+    /**
+     * Optional dub language filter (e.g., "en", "fr", "es")
+     */
+    dubLanguage?: string
     /**
      * Ordered list, e.g. ["jp", "en"]
      */

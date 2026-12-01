@@ -306,6 +306,9 @@ func InitRoutes(app *core.App, e *echo.Echo) {
 	v1.GET("/auto-select/profile", h.HandleGetAutoSelectProfile)
 	v1.POST("/auto-select/profile", h.HandleSaveAutoSelectProfile)
 	v1.DELETE("/auto-select/profile", h.HandleDeleteAutoSelectProfile)
+	v1.GET("/auto-select/media-filter/:id", h.HandleGetAutoSelectMediaFilter)
+	v1.POST("/auto-select/media-filter", h.HandleSaveAutoSelectMediaFilter)
+	v1.DELETE("/auto-select/media-filter/:id", h.HandleDeleteAutoSelectMediaFilter)
 
 	//
 	// Download

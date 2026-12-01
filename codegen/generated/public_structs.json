@@ -31916,6 +31916,37 @@
   {
     "filepath": "../internal/database/models/models.go",
     "filename": "models.go",
+    "name": "AutoSelectMediaFilter",
+    "formattedName": "Models_AutoSelectMediaFilter",
+    "package": "models",
+    "fields": [
+      {
+        "name": "MediaID",
+        "jsonName": "mediaId",
+        "goType": "int",
+        "typescriptType": "number",
+        "required": true,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "Value",
+        "jsonName": "value",
+        "goType": "string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
+      }
+    ],
+    "comments": [],
+    "embeddedStructNames": [
+      "models.BaseModel"
+    ]
+  },
+  {
+    "filepath": "../internal/database/models/models.go",
+    "filename": "models.go",
     "name": "AutoDownloaderItem",
     "formattedName": "Models_AutoDownloaderItem",
     "package": "models",
@@ -43867,11 +43898,35 @@
         "comments": []
       },
       {
+        "name": "hooksMu",
+        "jsonName": "hooksMu",
+        "goType": "sync.Mutex",
+        "typescriptType": "Mutex",
+        "usedTypescriptType": "Mutex",
+        "usedStructName": "sync.Mutex",
+        "required": false,
+        "public": false,
+        "comments": []
+      },
+      {
         "name": "interrupted",
         "jsonName": "interrupted",
-        "goType": "bool",
-        "typescriptType": "boolean",
-        "required": true,
+        "goType": "atomic.Bool",
+        "typescriptType": "Bool",
+        "usedTypescriptType": "Bool",
+        "usedStructName": "atomic.Bool",
+        "required": false,
+        "public": false,
+        "comments": []
+      },
+      {
+        "name": "stopOnce",
+        "jsonName": "stopOnce",
+        "goType": "sync.Once",
+        "typescriptType": "Once",
+        "usedTypescriptType": "Once",
+        "usedStructName": "sync.Once",
+        "required": false,
         "public": false,
         "comments": []
       },
@@ -44422,6 +44477,17 @@
         "jsonName": "gojaExtensions",
         "goType": "",
         "typescriptType": "any",
+        "required": false,
+        "public": false,
+        "comments": []
+      },
+      {
+        "name": "lifecycleMu",
+        "jsonName": "lifecycleMu",
+        "goType": "sync.Mutex",
+        "typescriptType": "Mutex",
+        "usedTypescriptType": "Mutex",
+        "usedStructName": "sync.Mutex",
         "required": false,
         "public": false,
         "comments": []
@@ -48297,6 +48363,17 @@
         ]
       },
       {
+        "name": "IncludeTerms",
+        "jsonName": "includeTerms",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": [
+          " Required terms; comma-separated entries act as OR alternatives"
+        ]
+      },
+      {
         "name": "ExcludeTerms",
         "jsonName": "excludeTerms",
         "goType": "[]string",
@@ -48305,6 +48382,17 @@
         "public": true,
         "comments": [
           " Can exclude terms like \"CamRip\""
+        ]
+      },
+      {
+        "name": "DubLanguage",
+        "jsonName": "dubLanguage",
+        "goType": "string",
+        "typescriptType": "string",
+        "required": false,
+        "public": true,
+        "comments": [
+          " Optional dub language filter (e.g., \"en\", \"fr\", \"es\")"
         ]
       },
       {
@@ -48416,6 +48504,161 @@
         "comments": [
           " Reject if no preferred source is found"
         ]
+      },
+      {
+        "name": "MinSeeders",
+        "jsonName": "minSeeders",
+        "goType": "int",
+        "typescriptType": "number",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "MinSize",
+        "jsonName": "minSize",
+        "goType": "string",
+        "typescriptType": "string",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "MaxSize",
+        "jsonName": "maxSize",
+        "goType": "string",
+        "typescriptType": "string",
+        "required": false,
+        "public": true,
+        "comments": []
+      }
+    ],
+    "comments": []
+  },
+  {
+    "filepath": "../internal/library/anime/autoselect_types.go",
+    "filename": "autoselect_types.go",
+    "name": "AutoSelectMediaFilter",
+    "formattedName": "Anime_AutoSelectMediaFilter",
+    "package": "anime",
+    "fields": [
+      {
+        "name": "DbID",
+        "jsonName": "dbId",
+        "goType": "uint",
+        "typescriptType": "number",
+        "required": true,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "MediaId",
+        "jsonName": "mediaId",
+        "goType": "int",
+        "typescriptType": "number",
+        "required": true,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "DubLanguage",
+        "jsonName": "dubLanguage",
+        "goType": "string",
+        "typescriptType": "string",
+        "required": false,
+        "public": true,
+        "comments": [
+          " \"\" inherits global, \"any\" clears global dub filter, else language code"
+        ]
+      },
+      {
+        "name": "MultipleAudioPreference",
+        "jsonName": "multipleAudioPreference",
+        "goType": "AutoSelectPreference",
+        "typescriptType": "Anime_AutoSelectPreference",
+        "usedTypescriptType": "Anime_AutoSelectPreference",
+        "usedStructName": "anime.AutoSelectPreference",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "MultipleSubsPreference",
+        "jsonName": "multipleSubsPreference",
+        "goType": "AutoSelectPreference",
+        "typescriptType": "Anime_AutoSelectPreference",
+        "usedTypescriptType": "Anime_AutoSelectPreference",
+        "usedStructName": "anime.AutoSelectPreference",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "BatchPreference",
+        "jsonName": "batchPreference",
+        "goType": "AutoSelectPreference",
+        "typescriptType": "Anime_AutoSelectPreference",
+        "usedTypescriptType": "Anime_AutoSelectPreference",
+        "usedStructName": "anime.AutoSelectPreference",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "BestReleasePreference",
+        "jsonName": "bestReleasePreference",
+        "goType": "AutoSelectPreference",
+        "typescriptType": "Anime_AutoSelectPreference",
+        "usedTypescriptType": "Anime_AutoSelectPreference",
+        "usedStructName": "anime.AutoSelectPreference",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "Providers",
+        "jsonName": "providers",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "ReleaseGroups",
+        "jsonName": "releaseGroups",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "Resolutions",
+        "jsonName": "resolutions",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "IncludeTerms",
+        "jsonName": "includeTerms",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
+      },
+      {
+        "name": "ExcludeTerms",
+        "jsonName": "excludeTerms",
+        "goType": "[]string",
+        "typescriptType": "Array\u003cstring\u003e",
+        "required": false,
+        "public": true,
+        "comments": []
       },
       {
         "name": "MinSeeders",

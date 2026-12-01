@@ -170,9 +170,10 @@ func (s *AutoSelect) searchFromProvider(
 		resolutions = profile.Resolutions
 	}
 
-	// Try each resolution until we get results
+	// Try each resolution until we get matching results
 	var lastSearchErr error
-	for _, resolution := range resolutions {
+	var fallbackTorrents []*hibiketorrent.AnimeTorrent
+	for idx, resolution := range resolutions {
 		if resolution != "" {
 			s.logger.Debug().Str("provider", provider).Str("resolution", resolution).Msg("autoselect: Trying resolution")
 			s.updateStep(ctx, "searching", fmt.Sprintf("Querying %s for Episode %d [%s]...", provider, episodeNumber, resolution))
@@ -252,16 +253,26 @@ func (s *AutoSelect) searchFromProvider(
 			break
 		}
 
-		// If we found results, return them
+		// If we found results, return them unless more resolutions exist and none match active filters
 		if len(allTorrents) > 0 {
-			s.logger.Debug().Str("provider", provider).Str("resolution", resolution).Int("count", len(allTorrents)).Msg("autoselect: Found torrents with resolution")
-			return allTorrents, nil
+			hasMoreResolutions := idx < len(resolutions)-1
+			if !hasMoreResolutions || profile == nil || len(s.filter(allTorrents, profile)) > 0 {
+				s.logger.Debug().Str("provider", provider).Str("resolution", resolution).Int("count", len(allTorrents)).Msg("autoselect: Found torrents with resolution")
+				return allTorrents, nil
+			}
+			fallbackTorrents = append(fallbackTorrents, allTorrents...)
+			s.logger.Debug().Str("provider", provider).Str("resolution", resolution).Msg("autoselect: Torrents at this resolution did not match filters, trying next")
+			continue
 		}
 
 		// no results with this resolution, try next one
 		if resolution != "" {
 			s.logger.Debug().Str("provider", provider).Str("resolution", resolution).Msg("autoselect: No results with this resolution, trying next")
 		}
+	}
+
+	if len(fallbackTorrents) > 0 {
+		return fallbackTorrents, nil
 	}
 
 	// no results found with any resolution

@@ -2866,6 +2866,37 @@
 //     })
 // }
 
+// export function useGetAutoSelectMediaFilter(id: number) {
+//     return useServerQuery<Anime_AutoSelectMediaFilter>({
+//         endpoint: API_ENDPOINTS.TORRENT_SEARCH.GetAutoSelectMediaFilter.endpoint.replace("{id}", String(id)),
+//         method: API_ENDPOINTS.TORRENT_SEARCH.GetAutoSelectMediaFilter.methods[0],
+//         queryKey: [API_ENDPOINTS.TORRENT_SEARCH.GetAutoSelectMediaFilter.key],
+//         enabled: true,
+//     })
+// }
+
+// export function useSaveAutoSelectMediaFilter() {
+//     return useServerMutation<Anime_AutoSelectMediaFilter, SaveAutoSelectMediaFilter_Variables>({
+//         endpoint: API_ENDPOINTS.TORRENT_SEARCH.SaveAutoSelectMediaFilter.endpoint,
+//         method: API_ENDPOINTS.TORRENT_SEARCH.SaveAutoSelectMediaFilter.methods[0],
+//         mutationKey: [API_ENDPOINTS.TORRENT_SEARCH.SaveAutoSelectMediaFilter.key],
+//         onSuccess: async () => {
+//
+//         },
+//     })
+// }
+
+// export function useDeleteAutoSelectMediaFilter(id: number) {
+//     return useServerMutation<boolean>({
+//         endpoint: API_ENDPOINTS.TORRENT_SEARCH.DeleteAutoSelectMediaFilter.endpoint.replace("{id}", String(id)),
+//         method: API_ENDPOINTS.TORRENT_SEARCH.DeleteAutoSelectMediaFilter.methods[0],
+//         mutationKey: [API_ENDPOINTS.TORRENT_SEARCH.DeleteAutoSelectMediaFilter.key],
+//         onSuccess: async () => {
+//
+//         },
+//     })
+// }
+
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // torrentstream
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

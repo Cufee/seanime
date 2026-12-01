@@ -1,6 +1,10 @@
 import { Anime_AutoSelectPreference, Anime_AutoSelectProfile } from "@/api/generated/types"
 import { useAnimeListTorrentProviderExtensions } from "@/api/hooks/extensions.hooks"
 import { useDeleteAutoSelectProfile, useGetAutoSelectProfile, useSaveAutoSelectProfile } from "@/api/hooks/torrent_search.hooks"
+import {
+    AUTOSELECT_DUB_LANGUAGE_OPTIONS,
+    getDubLanguageLabel,
+} from "@/app/(main)/entry/_containers/torrent-stream/_lib/autoselect-filters"
 import { Button, IconButton } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Combobox } from "@/components/ui/combobox"
@@ -31,7 +35,9 @@ type FormData = {
     providers: SortableItem[]
     releaseGroups: SortableItem[]
     resolutions: SortableItem[]
+    includeTerms: SortableItem[]
     excludeTerms: SortableItem[]
+    dubLanguage: string
     preferredLanguages: SortableItem[]
     preferredCodecs: SortableItem[]
     preferredSources: SortableItem[]
@@ -51,7 +57,9 @@ const formDataAtom = atomWithImmer<FormData>({
     providers: [],
     releaseGroups: [],
     resolutions: [],
+    includeTerms: [],
     excludeTerms: [],
+    dubLanguage: "",
     preferredLanguages: [],
     preferredCodecs: [],
     preferredSources: [],
@@ -103,6 +111,12 @@ export function AutoSelectProfileButton() {
                         )}
                         {profile.preferredSources && profile.preferredSources.length > 0 && (
                             <p><strong>Preferred Sources:</strong> {profile.preferredSources.join(", ")}</p>
+                        )}
+                        {profile.dubLanguage && (
+                            <p><strong>Dub Language:</strong> {getDubLanguageLabel(profile.dubLanguage)}</p>
+                        )}
+                        {profile.includeTerms && profile.includeTerms.length > 0 && (
+                            <p><strong>Required Terms:</strong> {profile.includeTerms.join("; ")}</p>
                         )}
                         {profile.preferredLanguages && profile.preferredLanguages.length > 0 && (
                             <p><strong>Preferred Languages:</strong> {profile.preferredLanguages.join(", ")}</p>
@@ -170,10 +184,15 @@ function AutoSelectProfileForm(props: AutoSelectProfileFormProps) {
                     id: `resolution-${Date.now()}-${Math.random()}`,
                     value: res,
                 })) || []
+                draft.includeTerms = profile.includeTerms?.map(term => ({
+                    id: `includeTerm-${Date.now()}-${Math.random()}`,
+                    value: term,
+                })) || []
                 draft.excludeTerms = profile.excludeTerms?.map(term => ({
                     id: `excludeTerm-${Date.now()}-${Math.random()}`,
                     value: term,
                 })) || []
+                draft.dubLanguage = profile.dubLanguage || ""
                 draft.preferredLanguages = profile.preferredLanguages?.map(lang => ({
                     id: `language-${Date.now()}-${Math.random()}`,
                     value: lang,
@@ -215,7 +234,9 @@ function AutoSelectProfileForm(props: AutoSelectProfileFormProps) {
                 providers: filterEmpty(formData.providers),
                 releaseGroups: filterEmpty(formData.releaseGroups),
                 resolutions: filterEmpty(formData.resolutions),
+                includeTerms: filterEmpty(formData.includeTerms),
                 excludeTerms: filterEmpty(formData.excludeTerms),
+                dubLanguage: formData.dubLanguage || undefined,
                 preferredLanguages: filterEmpty(formData.preferredLanguages),
                 preferredCodecs: filterEmpty(formData.preferredCodecs),
                 preferredSources: filterEmpty(formData.preferredSources),
@@ -263,6 +284,7 @@ function AutoSelectProfileForm(props: AutoSelectProfileFormProps) {
 
                 <ReleaseGroupsSortableField />
                 <ResolutionsSortableField />
+                <IncludeTermsSortableField />
                 <ExcludeTermsSortableField />
             </div>
 
@@ -270,6 +292,23 @@ function AutoSelectProfileForm(props: AutoSelectProfileFormProps) {
                 <div className="absolute -top-2.5 tracking-wide font-semibold uppercase text-sm left-4 bg-gray-950 px-2">
                     Metadata Preferences
                 </div>
+
+                <div className="space-y-2">
+                    <label className="text-sm font-medium">Dub Language</label>
+                    <p className="text-sm text-[--muted]">Optional default dub/audio language filter (can be overridden per anime)</p>
+                    <Select
+                        value={formData.dubLanguage || "__any__"}
+                        onValueChange={(value) => setFormData(draft => {
+                            draft.dubLanguage = value === "__any__" ? "" : value
+                        })}
+                        options={[
+                            { label: "Any (default)", value: "__any__" },
+                            ...AUTOSELECT_DUB_LANGUAGE_OPTIONS.map(opt => ({ label: opt.label, value: opt.value })),
+                        ]}
+                    />
+                </div>
+
+                <Separator />
 
                 <PreferredLanguagesSortableField />
 
@@ -783,6 +822,82 @@ function ResolutionsSortableField() {
                                 key={item.id}
                                 id={item.id}
                                 value={item.value}
+                                onUpdate={handleUpdate}
+                                onRemove={handleRemove}
+                            />
+                        ))}
+                    </div>
+                </SortableContext>
+            </DndContext>
+
+            <Button
+                type="button"
+                intent="success-subtle"
+                size="sm"
+                onClick={handleAdd}
+                leftIcon={<BiPlus />}
+            >
+                Add
+            </Button>
+        </div>
+    )
+}
+
+function IncludeTermsSortableField() {
+    const [formData, setFormData] = useAtom(formDataAtom)
+    const items = formData.includeTerms
+
+    const onDragEnd = (event: DragEndEvent) => {
+        const { active, over } = event
+        if (active.id !== over?.id) {
+            const oldIndex = items.findIndex(item => item.id === active.id)
+            const newIndex = items.findIndex(item => item.id === over?.id)
+
+            setFormData(draft => {
+                const [movedItem] = draft.includeTerms.splice(oldIndex, 1)
+                draft.includeTerms.splice(newIndex, 0, movedItem)
+            })
+        }
+    }
+
+    const handleAdd = () => {
+        setFormData(draft => {
+            draft.includeTerms.push({
+                id: `includeTerm-${Date.now()}-${Math.random()}`,
+                value: "",
+            })
+        })
+    }
+
+    const handleRemove = (id: string) => {
+        setFormData(draft => {
+            draft.includeTerms = draft.includeTerms.filter(item => item.id !== id)
+        })
+    }
+
+    const handleUpdate = (id: string, value: string) => {
+        setFormData(draft => {
+            const index = draft.includeTerms.findIndex(item => item.id === id)
+            if (index !== -1) {
+                draft.includeTerms[index].value = value
+            }
+        })
+    }
+
+    return (
+        <div className="space-y-2">
+            <label className="text-sm font-medium">Required Terms</label>
+            <p className="text-sm text-[--muted]">Require torrents to match each entry (comma-separated alternatives act as OR)</p>
+
+            <DndContext modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
+                <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-2">
+                        {items.map((item) => (
+                            <SortableTextItem
+                                key={item.id}
+                                id={item.id}
+                                value={item.value}
+                                placeholder="e.g. Dual Audio, Multi-Audio"
                                 onUpdate={handleUpdate}
                                 onRemove={handleRemove}
                             />

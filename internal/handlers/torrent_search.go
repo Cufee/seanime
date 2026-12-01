@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"seanime/internal/api/anilist"
 	"seanime/internal/database/db_bridge"
 	"seanime/internal/debrid/debrid"
 	"seanime/internal/library/anime"
 	"seanime/internal/torrents/torrent"
 	"seanime/internal/util/result"
+	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -137,6 +139,78 @@ func (h *Handler) HandleSaveAutoSelectProfile(c echo.Context) error {
 //	@returns bool
 func (h *Handler) HandleDeleteAutoSelectProfile(c echo.Context) error {
 	if err := db_bridge.DeleteAutoSelectProfile(h.App.Database); err != nil {
+		return h.RespondWithError(c, err)
+	}
+
+	return h.RespondWithData(c, true)
+}
+
+// HandleGetAutoSelectMediaFilter
+//
+//	@summary returns the per-anime autoselect filter.
+//	@desc Returns the per-anime autoselect filter overrides for a media entry if configured.
+//	@route /api/v1/auto-select/media-filter/{id} [GET]
+//	@param id - int - true - "The AniList anime media ID"
+//	@returns anime.AutoSelectMediaFilter
+func (h *Handler) HandleGetAutoSelectMediaFilter(c echo.Context) error {
+	mediaId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || mediaId <= 0 {
+		return h.RespondWithError(c, errors.New("invalid media id"))
+	}
+
+	filter, err := db_bridge.GetAutoSelectMediaFilter(h.App.Database, mediaId)
+	if err != nil {
+		return h.RespondWithError(c, err)
+	}
+
+	return h.RespondWithData(c, filter)
+}
+
+// HandleSaveAutoSelectMediaFilter
+//
+//	@summary creates or updates a per-anime autoselect filter.
+//	@desc Saves per-anime autoselect filter overrides for a media entry. Empty filters remove the override.
+//	@route /api/v1/auto-select/media-filter [POST]
+//	@returns anime.AutoSelectMediaFilter
+func (h *Handler) HandleSaveAutoSelectMediaFilter(c echo.Context) error {
+	type body struct {
+		Filter *anime.AutoSelectMediaFilter `json:"filter"`
+	}
+
+	var b body
+	if err := c.Bind(&b); err != nil {
+		return h.RespondWithError(c, err)
+	}
+
+	if b.Filter == nil || b.Filter.MediaId <= 0 {
+		return h.RespondWithError(c, errors.New("mediaId is required"))
+	}
+
+	if err := db_bridge.SaveAutoSelectMediaFilter(h.App.Database, b.Filter); err != nil {
+		return h.RespondWithError(c, err)
+	}
+
+	filter, err := db_bridge.GetAutoSelectMediaFilter(h.App.Database, b.Filter.MediaId)
+	if err != nil {
+		return h.RespondWithError(c, err)
+	}
+
+	return h.RespondWithData(c, filter)
+}
+
+// HandleDeleteAutoSelectMediaFilter
+//
+//	@summary deletes a per-anime autoselect filter.
+//	@route /api/v1/auto-select/media-filter/{id} [DELETE]
+//	@param id - int - true - "The AniList anime media ID"
+//	@returns bool
+func (h *Handler) HandleDeleteAutoSelectMediaFilter(c echo.Context) error {
+	mediaId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || mediaId <= 0 {
+		return h.RespondWithError(c, errors.New("invalid media id"))
+	}
+
+	if err := db_bridge.DeleteAutoSelectMediaFilter(h.App.Database, mediaId); err != nil {
 		return h.RespondWithError(c, err)
 	}
 

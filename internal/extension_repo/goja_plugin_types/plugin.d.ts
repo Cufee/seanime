@@ -2011,7 +2011,9 @@ declare namespace $ui {
         providers?: string[]
         releaseGroups?: string[]
         resolutions?: string[]
+        includeTerms?: string[]
         excludeTerms?: string[]
+        dubLanguage?: string
         preferredLanguages?: string[]
         preferredCodecs?: string[]
         preferredSources?: string[]

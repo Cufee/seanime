@@ -10,6 +10,7 @@ import {
     __torrentSearch_selectionAtom,
     __torrentSearch_selectionEpisodeAtom,
 } from "@/app/(main)/entry/_containers/torrent-search/torrent-search-drawer"
+import { AnimeAutoSelectFilterButton } from "@/app/(main)/entry/_containers/torrent-stream/_components/anime-autoselect-filter-button"
 import { TorrentStreamEpisodeSection } from "@/app/(main)/entry/_containers/torrent-stream/_components/torrent-stream-episode-section"
 import { ForcePlaybackMethod, useForcePlaybackMethod } from "@/app/(main)/entry/_lib/handle-play-media"
 import { ConfirmationDialog, useConfirmationDialog } from "@/components/shared/confirmation-dialog"
@@ -291,6 +292,10 @@ export function DebridStreamPage(props: DebridStreamPageProps) {
                             // moreHelp="Automatically select the best torrent and file to stream"
                             fieldClass="w-fit flex-none"
                         />
+
+                        {autoSelect && (
+                            <AnimeAutoSelectFilterButton mediaId={entry.mediaId} />
+                        )}
 
                         {!autoSelect && !usePreviousBatch && (
                             <Switch

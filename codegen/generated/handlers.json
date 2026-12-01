@@ -11868,6 +11868,129 @@
     }
   },
   {
+    "name": "HandleGetAutoSelectMediaFilter",
+    "trimmedName": "GetAutoSelectMediaFilter",
+    "comments": [
+      "HandleGetAutoSelectMediaFilter",
+      "",
+      "\t@summary returns the per-anime autoselect filter.",
+      "\t@desc Returns the per-anime autoselect filter overrides for a media entry if configured.",
+      "\t@route /api/v1/auto-select/media-filter/{id} [GET]",
+      "\t@param id - int - true - \"The AniList anime media ID\"",
+      "\t@returns anime.AutoSelectMediaFilter",
+      ""
+    ],
+    "filepath": "internal/handlers/torrent_search.go",
+    "filename": "torrent_search.go",
+    "api": {
+      "summary": "returns the per-anime autoselect filter.",
+      "descriptions": [
+        "Returns the per-anime autoselect filter overrides for a media entry if configured."
+      ],
+      "endpoint": "/api/v1/auto-select/media-filter/{id}",
+      "methods": [
+        "GET"
+      ],
+      "params": [
+        {
+          "name": "id",
+          "jsonName": "id",
+          "goType": "int",
+          "usedStructType": "",
+          "typescriptType": "number",
+          "required": true,
+          "descriptions": [
+            "The AniList anime media ID"
+          ]
+        }
+      ],
+      "bodyFields": [],
+      "returns": "anime.AutoSelectMediaFilter",
+      "returnGoType": "anime.AutoSelectMediaFilter",
+      "returnTypescriptType": "Anime_AutoSelectMediaFilter"
+    }
+  },
+  {
+    "name": "HandleSaveAutoSelectMediaFilter",
+    "trimmedName": "SaveAutoSelectMediaFilter",
+    "comments": [
+      "HandleSaveAutoSelectMediaFilter",
+      "",
+      "\t@summary creates or updates a per-anime autoselect filter.",
+      "\t@desc Saves per-anime autoselect filter overrides for a media entry. Empty filters remove the override.",
+      "\t@route /api/v1/auto-select/media-filter [POST]",
+      "\t@returns anime.AutoSelectMediaFilter",
+      ""
+    ],
+    "filepath": "internal/handlers/torrent_search.go",
+    "filename": "torrent_search.go",
+    "api": {
+      "summary": "creates or updates a per-anime autoselect filter.",
+      "descriptions": [
+        "Saves per-anime autoselect filter overrides for a media entry. Empty filters remove the override."
+      ],
+      "endpoint": "/api/v1/auto-select/media-filter",
+      "methods": [
+        "POST"
+      ],
+      "params": [],
+      "bodyFields": [
+        {
+          "name": "Filter",
+          "jsonName": "filter",
+          "goType": "anime.AutoSelectMediaFilter",
+          "usedStructType": "anime.AutoSelectMediaFilter",
+          "typescriptType": "Anime_AutoSelectMediaFilter",
+          "required": false,
+          "descriptions": []
+        }
+      ],
+      "returns": "anime.AutoSelectMediaFilter",
+      "returnGoType": "anime.AutoSelectMediaFilter",
+      "returnTypescriptType": "Anime_AutoSelectMediaFilter"
+    }
+  },
+  {
+    "name": "HandleDeleteAutoSelectMediaFilter",
+    "trimmedName": "DeleteAutoSelectMediaFilter",
+    "comments": [
+      "HandleDeleteAutoSelectMediaFilter",
+      "",
+      "\t@summary deletes a per-anime autoselect filter.",
+      "\t@route /api/v1/auto-select/media-filter/{id} [DELETE]",
+      "\t@param id - int - true - \"The AniList anime media ID\"",
+      "\t@returns bool",
+      ""
+    ],
+    "filepath": "internal/handlers/torrent_search.go",
+    "filename": "torrent_search.go",
+    "api": {
+      "summary": "deletes a per-anime autoselect filter.",
+      "descriptions": [],
+      "endpoint": "/api/v1/auto-select/media-filter/{id}",
+      "methods": [
+        "DELETE"
+      ],
+      "params": [
+        {
+          "name": "id",
+          "jsonName": "id",
+          "goType": "int",
+          "usedStructType": "",
+          "typescriptType": "number",
+          "required": true,
+          "descriptions": [
+            "The AniList anime media ID"
+          ]
+        }
+      ],
+      "bodyFields": [],
+      "returns": "bool",
+      "returnGoType": "bool",
+      "returnTypescriptType": "boolean"
+    }
+  },
+  {
     "name": "HandleGetTorrentstreamSettings",
     "trimmedName": "GetTorrentstreamSettings",
     "comments": [

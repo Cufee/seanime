@@ -7,7 +7,6 @@ import (
 	"seanime/internal/database/db_bridge"
 	"seanime/internal/debrid/debrid"
 	hibiketorrent "seanime/internal/extension/hibike/torrent"
-	"seanime/internal/library/anime"
 	torrentanalyzer "seanime/internal/torrents/analyzer"
 	"seanime/internal/torrents/autoselect"
 	"seanime/internal/util"
@@ -30,17 +29,11 @@ func (r *Repository) findBestTorrent(ctx context.Context, provider debrid.Provid
 
 	r.logger.Debug().Msgf("debridstream: Finding best torrent for %s, Episode %d", media.GetTitleSafe(), episodeNumber)
 
-	profile, found := db_bridge.FindAutoSelectProfile(r.db)
-	if !found {
-		resolution := r.settings.StreamPreferredResolution
-		if resolution == "" {
-			resolution = "1080p"
-		}
-		profile = &anime.AutoSelectProfile{
-			Resolutions: []string{resolution},
-			MinSeeders:  0,
-		}
+	resolution := r.settings.StreamPreferredResolution
+	if resolution == "" {
+		resolution = "1080p"
 	}
+	profile := db_bridge.ResolveAutoSelectProfile(r.db, media.GetID(), resolution)
 
 	// Prioritize cached torrents
 	postSearchSort := func(torrents []*hibiketorrent.AnimeTorrent) []*autoselect.TorrentWithCacheStatus {

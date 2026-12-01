@@ -10,6 +10,7 @@ import type {
     AL_MediaSort,
     AL_MediaStatus,
     Anime_AutoDownloaderRule,
+    Anime_AutoSelectMediaFilter,
     Anime_AutoSelectProfile,
     Anime_LocalFileMetadata,
     Anime_PlaylistEpisode,
@@ -2099,6 +2100,45 @@ export type SearchTorrent_Variables = {
  */
 export type SaveAutoSelectProfile_Variables = {
     profile?: Anime_AutoSelectProfile
+}
+
+/**
+ * - Filepath: internal/handlers/torrent_search.go
+ * - Filename: torrent_search.go
+ * - Endpoint: /api/v1/auto-select/media-filter/{id}
+ * @description
+ * Route returns the per-anime autoselect filter.
+ */
+export type GetAutoSelectMediaFilter_Variables = {
+    /**
+     *  The AniList anime media ID
+     */
+    id: number
+}
+
+/**
+ * - Filepath: internal/handlers/torrent_search.go
+ * - Filename: torrent_search.go
+ * - Endpoint: /api/v1/auto-select/media-filter
+ * @description
+ * Route creates or updates a per-anime autoselect filter.
+ */
+export type SaveAutoSelectMediaFilter_Variables = {
+    filter?: Anime_AutoSelectMediaFilter
+}
+
+/**
+ * - Filepath: internal/handlers/torrent_search.go
+ * - Filename: torrent_search.go
+ * - Endpoint: /api/v1/auto-select/media-filter/{id}
+ * @description
+ * Route deletes a per-anime autoselect filter.
+ */
+export type DeleteAutoSelectMediaFilter_Variables = {
+    /**
+     *  The AniList anime media ID
+     */
+    id: number
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

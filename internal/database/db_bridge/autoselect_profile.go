@@ -68,3 +68,103 @@ func SaveAutoSelectProfile(db *db.Database, profile *anime.AutoSelectProfile) er
 func DeleteAutoSelectProfile(db *db.Database) error {
 	return db.Gorm().Where("1 = 1").Delete(&models.AutoSelectProfile{}).Error
 }
+
+func FindAutoSelectMediaFilter(db *db.Database, mediaId int) (*anime.AutoSelectMediaFilter, bool) {
+	if db == nil || mediaId == 0 {
+		return nil, false
+	}
+	filter, err := GetAutoSelectMediaFilter(db, mediaId)
+	return filter, err == nil && filter.DbID != 0 && !filter.IsEmpty()
+}
+
+// GetAutoSelectMediaFilter returns the per-anime autoselect filter if it exists
+func GetAutoSelectMediaFilter(db *db.Database, mediaId int) (*anime.AutoSelectMediaFilter, error) {
+	if mediaId == 0 {
+		return &anime.AutoSelectMediaFilter{}, nil
+	}
+
+	var res models.AutoSelectMediaFilter
+	err := db.Gorm().Where("media_id = ?", mediaId).First(&res).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &anime.AutoSelectMediaFilter{MediaId: mediaId}, nil
+		}
+		return nil, err
+	}
+
+	var filter anime.AutoSelectMediaFilter
+	if err := json.Unmarshal(res.Value, &filter); err != nil {
+		return nil, err
+	}
+	filter.DbID = res.ID
+	filter.MediaId = res.MediaID
+
+	return &filter, nil
+}
+
+// SaveAutoSelectMediaFilter saves or updates the per-anime autoselect filter.
+// If the filter has no active overrides, any existing record for that media is removed.
+func SaveAutoSelectMediaFilter(db *db.Database, filter *anime.AutoSelectMediaFilter) error {
+	if filter == nil || filter.MediaId == 0 {
+		return errors.New("mediaId is required")
+	}
+
+	if filter.IsEmpty() {
+		return DeleteAutoSelectMediaFilter(db, filter.MediaId)
+	}
+
+	bytes, err := json.Marshal(filter)
+	if err != nil {
+		return err
+	}
+
+	var existing models.AutoSelectMediaFilter
+	err = db.Gorm().Where("media_id = ?", filter.MediaId).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return db.Gorm().Create(&models.AutoSelectMediaFilter{
+			MediaID: filter.MediaId,
+			Value:   bytes,
+		}).Error
+	} else if err != nil {
+		return err
+	}
+
+	return db.Gorm().Model(&models.AutoSelectMediaFilter{}).
+		Where("id = ?", existing.ID).
+		Update("value", bytes).Error
+}
+
+// DeleteAutoSelectMediaFilter deletes the per-anime autoselect filter
+func DeleteAutoSelectMediaFilter(db *db.Database, mediaId int) error {
+	if mediaId == 0 {
+		return nil
+	}
+	return db.Gorm().Where("media_id = ?", mediaId).Delete(&models.AutoSelectMediaFilter{}).Error
+}
+
+// ResolveAutoSelectProfile loads the global auto-select profile (or a resolution fallback when none exists)
+// and overlays any per-anime auto-select filter configured for mediaId.
+func ResolveAutoSelectProfile(db *db.Database, mediaId int, fallbackResolution string) *anime.AutoSelectProfile {
+	var base *anime.AutoSelectProfile
+	if db != nil {
+		if profile, found := FindAutoSelectProfile(db); found {
+			base = profile
+		}
+	}
+	if base == nil {
+		base = &anime.AutoSelectProfile{
+			MinSeeders: 0,
+		}
+		if fallbackResolution != "" {
+			base.Resolutions = []string{fallbackResolution}
+		}
+	}
+
+	if mediaId != 0 && db != nil {
+		if mediaFilter, found := FindAutoSelectMediaFilter(db, mediaId); found {
+			return base.MergeMediaFilter(mediaFilter)
+		}
+	}
+
+	return base
+}

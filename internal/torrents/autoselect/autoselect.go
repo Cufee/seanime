@@ -206,6 +206,10 @@ func (s *AutoSelect) FindBestTorrent(
 	s.log("Filtering and sorting candidates")
 	s.updateStep(ctx, "ranking", "Filtering and sorting candidates...")
 	torrents = s.filterAndSort(ctx, torrents, profile, postSearchSort)
+	if len(torrents) == 0 {
+		s.log("No torrents matched the auto-select filters")
+		return nil, ErrNoTorrentsFound
+	}
 
 	// 3. Select file (iterate top 3)
 	s.log("Selecting best file from top candidates")

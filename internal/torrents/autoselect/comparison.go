@@ -25,6 +25,7 @@ const (
 	scoreSourceDecay       = 5
 	scoreLanguageBase      = 20
 	scoreLanguageDecay     = 2
+	scoreDubLanguageExact  = 15
 	scoreMultiAudio        = 15
 	scoreMultiSubs         = 10
 	scoreBatch             = 20
@@ -151,21 +152,14 @@ func (s *AutoSelect) sort(torrents []*hibiketorrent.AnimeTorrent, profile *anime
 	}
 }
 
-func containsMultiOrDual(terms []string) bool {
-	for _, s := range terms {
-		lower := strings.ToLower(s)
-		if strings.Contains(lower, "multi") || strings.Contains(lower, "dual") || strings.Contains(lower, "dub") {
-			return true
-		}
-	}
-	return false
-}
-
 func splitAndClean(items []string) []string {
 	var ret []string
 	for _, item := range items {
 		for _, sub := range strings.Split(item, ",") {
-			ret = append(ret, strings.TrimSpace(sub))
+			trimmed := strings.TrimSpace(sub)
+			if trimmed != "" {
+				ret = append(ret, trimmed)
+			}
 		}
 	}
 	return ret
@@ -218,10 +212,11 @@ func (s *AutoSelect) filterCandidates(candidates []*candidate, profile *anime.Au
 
 	// Pre-process profile constraints
 	var excludeTerms []string
-	for _, term := range profile.ExcludeTerms {
+	for _, term := range splitAndClean(profile.ExcludeTerms) {
 		excludeTerms = append(excludeTerms, strings.ToLower(term))
 	}
 
+	dubLanguage := normalizeDubLanguage(profile.DubLanguage)
 	preferredLanguages := splitAndClean(profile.PreferredLanguages)
 	preferredCodecs := splitAndClean(profile.PreferredCodecs)
 	preferredSources := splitAndClean(profile.PreferredSources)
@@ -244,6 +239,18 @@ func (s *AutoSelect) filterCandidates(candidates []*candidate, profile *anime.Au
 	for _, c := range candidates {
 		t := c.torrent
 		parsed := c.parsed
+
+		// Include terms (required)
+		if len(profile.IncludeTerms) > 0 && !matchesIncludeTerms(c.lowerName, profile.IncludeTerms) {
+			continue
+		}
+
+		// Dub language filter
+		if dubLanguage != "" {
+			if matched, _ := matchDubLanguage(c, dubLanguage); !matched {
+				continue
+			}
+		}
 
 		// Exclude terms
 		if len(excludeTerms) > 0 {
@@ -342,10 +349,10 @@ func (s *AutoSelect) filterCandidates(candidates []*candidate, profile *anime.Au
 		}
 
 		// Preferences
-		if !checkPreference(containsMultiOrDual(parsed.AudioTerm), profile.MultipleAudioPreference) {
+		if !checkPreference(hasMultipleAudio(c), profile.MultipleAudioPreference) {
 			continue
 		}
-		if !checkPreference(containsMultiOrDual(parsed.Subtitles), profile.MultipleSubsPreference) {
+		if !checkPreference(hasMultipleSubs(c), profile.MultipleSubsPreference) {
 			continue
 		}
 		if !checkPreference(t.IsBatch, profile.BatchPreference) {
@@ -571,8 +578,15 @@ func (s *AutoSelect) calculateScoreBreakdown(c *candidate, profile *anime.AutoSe
 		}
 	}
 
+	// Dub language explicit match bonus (ranks explicit language dubs ahead of generic Multi-Audio)
+	if profile.DubLanguage != "" {
+		if matched, exact := matchDubLanguage(c, profile.DubLanguage); matched && exact {
+			priority += scoreDubLanguageExact
+		}
+	}
+
 	// Multiple audio preference (prefer/avoid)
-	isMultiAudio := containsMultiOrDual(parsed.AudioTerm)
+	isMultiAudio := hasMultipleAudio(c)
 	if profile.MultipleAudioPreference == anime.AutoSelectPreferencePrefer && isMultiAudio {
 		bonus += scoreMultiAudio
 	}
@@ -581,7 +595,7 @@ func (s *AutoSelect) calculateScoreBreakdown(c *candidate, profile *anime.AutoSe
 	}
 
 	// Multiple subs preference (prefer/avoid)
-	isMultiSubs := containsMultiOrDual(parsed.Subtitles)
+	isMultiSubs := hasMultipleSubs(c)
 	if profile.MultipleSubsPreference == anime.AutoSelectPreferencePrefer && isMultiSubs {
 		bonus += scoreMultiSubs
 	}
