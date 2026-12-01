@@ -322,6 +322,12 @@ type AutoSelectMediaFilter struct {
 	Value   []byte `gorm:"column:value" json:"value"`
 }
 
+type MediaTrackPreference struct {
+	BaseModel
+	MediaID int    `gorm:"column:media_id;uniqueIndex" json:"mediaId"`
+	Value   []byte `gorm:"column:value" json:"value"`
+}
+
 type AutoDownloaderItem struct {
 	BaseModel
 	RuleID      uint      `gorm:"column:rule_id" json:"ruleId"`

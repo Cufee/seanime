@@ -5,8 +5,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"seanime/internal/database/db_bridge"
+	"seanime/internal/matroska"
 	"seanime/internal/util/torrentutil"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,6 +20,11 @@ type (
 	// handler serves the torrent stream
 	handler struct {
 		repository *Repository
+
+		patchMu     sync.Mutex
+		patchKey    string
+		patchPrefix []byte
+		patchOK     bool
 	}
 )
 
@@ -88,6 +97,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = tr.Close()
 	}()
 
+	if mediaId := h.activeMediaId(); mediaId > 0 && h.repository.db != nil && strings.EqualFold(filepath.Ext(file.DisplayPath()), ".mkv") {
+		pref := db_bridge.ResolveMediaTrackPreference(h.repository.db, mediaId)
+		if !pref.IsEmpty() {
+			cacheKey := torrent.InfoHash().HexString() + "|" + file.Path() + "|" + pref.CacheKey()
+			if prefix, ok := h.resolvePatchedMKVPrefix(cacheKey, tr, file.Length(), file.BytesCompleted(), mediaId, pref); ok {
+				tr = matroska.NewPatchedPrefixReadSeeker(tr, file.Length(), prefix)
+			}
+		}
+	}
+
 	h.repository.logger.Trace().Str("file", file.DisplayPath()).Msg("torrentstream: Serving file content")
 	w.Header().Set("Content-Type", "video/mp4")
 	http.ServeContent(
@@ -98,4 +117,49 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tr,
 	)
 	h.repository.logger.Trace().Msg("torrentstream: File content served")
+}
+
+func (h *handler) activeMediaId() int {
+	if opts, ok := h.repository.previousStreamOptions.Get(); ok && opts != nil {
+		return opts.MediaId
+	}
+	return 0
+}
+
+func (h *handler) resolvePatchedMKVPrefix(
+	cacheKey string,
+	r io.ReadSeeker,
+	fileSize int64,
+	bytesCompleted int64,
+	mediaId int,
+	pref matroska.TrackDefaultPreference,
+) ([]byte, bool) {
+	h.patchMu.Lock()
+	if h.patchKey == cacheKey {
+		prefix, ok := h.patchPrefix, h.patchOK
+		h.patchMu.Unlock()
+		return prefix, ok
+	}
+	h.patchMu.Unlock()
+
+	prefix, ok := matroska.PatchHeaderFromReader(r, fileSize, pref)
+	if ok {
+		h.repository.logger.Debug().
+			Int("mediaId", mediaId).
+			Str("audioLanguage", pref.AudioLanguage).
+			Str("subtitleLanguage", pref.SubtitleLanguage).
+			Str("subtitleMode", string(pref.SubtitleMode)).
+			Msg("torrentstream: Applied per-anime MKV default track flags")
+	}
+
+	// Only cache a negative result once the initial header window is definitely available.
+	if ok || bytesCompleted >= 512*1024 || bytesCompleted == fileSize {
+		h.patchMu.Lock()
+		h.patchKey = cacheKey
+		h.patchPrefix = prefix
+		h.patchOK = ok
+		h.patchMu.Unlock()
+	}
+
+	return prefix, ok
 }

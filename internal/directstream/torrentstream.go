@@ -242,6 +242,9 @@ func (s *TorrentStream) GetStreamHandler() http.Handler {
 
 		s.logger.Trace().Str("file", name).Msg("directstream(torrent): New reader")
 		tr := s.newReader(serveCtx)
+		if s.manager != nil {
+			tr = s.manager.wrapMKVReaderForMedia(s, name, size, tr)
+		}
 		defer func() {
 			s.logger.Trace().Msg("directstream(torrent): Closing reader")
 			_ = tr.Close()

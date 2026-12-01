@@ -5,6 +5,7 @@ import (
 	"seanime/internal/api/anilist"
 	"seanime/internal/api/metadata_provider"
 	"seanime/internal/continuity"
+	"seanime/internal/database/db"
 	discordrpc_presence "seanime/internal/discordrpc/presence"
 	"seanime/internal/events"
 	"seanime/internal/library/anime"
@@ -44,7 +45,16 @@ type (
 		mediacoreCoordinator  *mediacore.Coordinator
 		mediacoreSubscriber   *mediacore.Subscriber
 		mediastreamRepository *mediastream.Repository
+		db                    *db.Database
 		serverURL             string
+
+		trackPatchMu     sync.Mutex
+		trackPatchKey    string
+		trackPatchPrefix []byte
+		trackPatchOK     bool
+
+		trackStateMu sync.Mutex
+		trackState   playbackTrackState
 
 		// --------- Playback Context -------- //
 
@@ -99,6 +109,7 @@ type (
 		MediacoreCoordinator       *mediacore.Coordinator
 		HMACTokenFunc              func(endpoint string, symbol string) string
 		MediastreamRepository      *mediastream.Repository
+		Database                   *db.Database
 		ServerURL                  string
 	}
 )
@@ -120,6 +131,7 @@ func NewManager(options NewManagerOptions) *Manager {
 		mediacoreCoordinator:       options.MediacoreCoordinator,
 		defaultPlaybackTarget:      PlaybackTargetVideoCore,
 		mediastreamRepository:      options.MediastreamRepository,
+		db:                         options.Database,
 		serverURL:                  options.ServerURL,
 		parserCache:                result.NewCache[string, *mkvparser.MetadataParser](),
 	}

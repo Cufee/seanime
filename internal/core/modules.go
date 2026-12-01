@@ -284,6 +284,7 @@ func (a *App) initModulesOnce() {
 
 	a.DirectStreamManager = directstream.NewManager(directstream.NewManagerOptions{
 		MediastreamRepository: a.MediastreamRepository,
+		Database:              a.Database,
 		ServerURL:             a.Config.GetServerURI("127.0.0.1"),
 		Logger:                a.Logger,
 		WSEventManager:        a.WSEventManager,

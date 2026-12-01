@@ -526,6 +526,7 @@ func (m *Manager) listenToPlayerEvents() {
 			case *player.LoadedMetadataEvent:
 				m.Logger.Debug().Msgf("directstream: Video loaded metadata")
 				if key.Target == player.TargetVideoCore {
+					m.applyPreferredTracksOnLoad(cs, playbackInfo)
 					if base := cs.GetBaseStream(); base != nil && base.browserPlayback {
 						// HLS recovery reloads metadata and rebuilds the client's
 						// subtitle manager. Replay in a fresh generation, including
@@ -570,6 +571,14 @@ func (m *Manager) listenToPlayerEvents() {
 			case *player.ErrorEvent:
 				m.Logger.Debug().Msgf("directstream: Video error, Error: %s", ev.Error)
 				cs.StreamError(errors.New(ev.Error))
+			case *player.AudioTrackChangedEvent:
+				if key.Target == player.TargetVideoCore {
+					m.handleAudioTrackChanged(cs, playbackInfo, ev.TrackID)
+				}
+			case *player.SubtitleTrackChangedEvent:
+				if key.Target == player.TargetVideoCore {
+					m.handleSubtitleTrackChanged(cs, playbackInfo, ev.TrackID)
+				}
 			case *player.SubtitleFileUploadedEvent:
 				m.Logger.Debug().Msgf("directstream: Subtitle file uploaded, Filename: %s", ev.Filename)
 				cs.OnSubtitleFileUploaded(ev.Filename, ev.Content)

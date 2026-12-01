@@ -203,6 +203,13 @@ export function useVideoCoreSetupEvents(id: string,
 
         audioManager.addEventListener("trackchanged", handleAudioTrackChanged)
         audioManager.addEventListener("hlstrackchanged", handleHlsAudioTrackChanged)
+
+        const initialAudioTrack = audioManager.getSelectedTrackNumberOrNull()
+        if (initialAudioTrack !== null) {
+            log.trace(`Sending initial selected audio track: ${initialAudioTrack}`)
+            sendEvent<VideoCoreAudioTrackEventPayload>("video-audio-track", { trackNumber: initialAudioTrack, isHLS: audioManager.isHLS })
+        }
+
         return () => {
             audioManager.removeEventListener("trackchanged", handleAudioTrackChanged)
             audioManager.removeEventListener("hlstrackchanged", handleHlsAudioTrackChanged)

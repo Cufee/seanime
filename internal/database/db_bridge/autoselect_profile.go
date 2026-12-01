@@ -5,6 +5,7 @@ import (
 	"seanime/internal/database/db"
 	"seanime/internal/database/models"
 	"seanime/internal/library/anime"
+	"strings"
 
 	"github.com/goccy/go-json"
 	"gorm.io/gorm"
@@ -113,6 +114,12 @@ func SaveAutoSelectMediaFilter(db *db.Database, filter *anime.AutoSelectMediaFil
 		return DeleteAutoSelectMediaFilter(db, filter.MediaId)
 	}
 
+	prevDub := ""
+	if prev, err := GetAutoSelectMediaFilter(db, filter.MediaId); err == nil && prev != nil {
+		prevDub = strings.ToLower(strings.TrimSpace(prev.DubLanguage))
+	}
+	nextDub := strings.ToLower(strings.TrimSpace(filter.DubLanguage))
+
 	bytes, err := json.Marshal(filter)
 	if err != nil {
 		return err
@@ -121,23 +128,37 @@ func SaveAutoSelectMediaFilter(db *db.Database, filter *anime.AutoSelectMediaFil
 	var existing models.AutoSelectMediaFilter
 	err = db.Gorm().Where("media_id = ?", filter.MediaId).First(&existing).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return db.Gorm().Create(&models.AutoSelectMediaFilter{
+		if err := db.Gorm().Create(&models.AutoSelectMediaFilter{
 			MediaID: filter.MediaId,
 			Value:   bytes,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
 	} else if err != nil {
 		return err
+	} else {
+		if err := db.Gorm().Model(&models.AutoSelectMediaFilter{}).
+			Where("id = ?", existing.ID).
+			Update("value", bytes).Error; err != nil {
+			return err
+		}
 	}
 
-	return db.Gorm().Model(&models.AutoSelectMediaFilter{}).
-		Where("id = ?", existing.ID).
-		Update("value", bytes).Error
+	// If the user explicitly changed DubLanguage, clear stale remembered audio/sub track overrides
+	// so the new dub language filter takes effect immediately.
+	if prevDub != nextDub {
+		_ = DeleteMediaTrackPreference(db, filter.MediaId)
+	}
+	return nil
 }
 
 // DeleteAutoSelectMediaFilter deletes the per-anime autoselect filter
 func DeleteAutoSelectMediaFilter(db *db.Database, mediaId int) error {
 	if mediaId == 0 {
 		return nil
+	}
+	if prev, err := GetAutoSelectMediaFilter(db, mediaId); err == nil && prev != nil && strings.TrimSpace(prev.DubLanguage) != "" {
+		_ = DeleteMediaTrackPreference(db, mediaId)
 	}
 	return db.Gorm().Where("media_id = ?", mediaId).Delete(&models.AutoSelectMediaFilter{}).Error
 }

@@ -275,6 +275,9 @@ func ServeLocalFile(w http.ResponseWriter, r *http.Request, lfStream *LocalFileS
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if lfStream.manager != nil {
+		reader = lfStream.manager.wrapMKVReaderForMedia(lfStream, lfStream.localFile.Path, size, reader)
+	}
 	defer reader.Close()
 
 	ra, ok := handleRange(w, r, reader, lfStream.localFile.Path, size)
