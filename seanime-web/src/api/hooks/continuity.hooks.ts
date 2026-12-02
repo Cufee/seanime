@@ -6,6 +6,7 @@ import { useServerStatus } from "@/app/(main)/_hooks/use-server-status"
 import { logger } from "@/lib/helpers/debug"
 import { useQueryClient } from "@tanstack/react-query"
 import React from "react"
+import { isContinuityWatchHistoryItemEnabled } from "./continuity.utils"
 
 export function useUpdateContinuityWatchHistoryItem() {
     const qc = useQueryClient()
@@ -21,11 +22,13 @@ export function useUpdateContinuityWatchHistoryItem() {
 
 export function useGetContinuityWatchHistoryItem(mediaId: Nullish<number | string>) {
     const serverStatus = useServerStatus()
+    const enabled = isContinuityWatchHistoryItemEnabled(serverStatus?.settings?.library?.enableWatchContinuity, mediaId)
+    const idParam = enabled ? String(Number(mediaId)) : ""
     return useServerQuery<Continuity_WatchHistoryItemResponse, GetContinuityWatchHistoryItem_Variables>({
-        endpoint: API_ENDPOINTS.CONTINUITY.GetContinuityWatchHistoryItem.endpoint.replace("{id}", String(mediaId)),
+        endpoint: API_ENDPOINTS.CONTINUITY.GetContinuityWatchHistoryItem.endpoint.replace("{id}", idParam),
         method: API_ENDPOINTS.CONTINUITY.GetContinuityWatchHistoryItem.methods[0],
-        queryKey: [API_ENDPOINTS.CONTINUITY.GetContinuityWatchHistoryItem.key, String(mediaId)],
-        enabled: serverStatus?.settings?.library?.enableWatchContinuity && !!mediaId,
+        queryKey: [API_ENDPOINTS.CONTINUITY.GetContinuityWatchHistoryItem.key, idParam],
+        enabled,
     })
 }
 
