@@ -30,6 +30,15 @@ func (h *Handler) HandleUpdateContinuityWatchHistoryItem(c echo.Context) error {
 		return h.RespondWithError(c, err)
 	}
 
+	if h.App.TorrentstreamRepository != nil {
+		h.App.TorrentstreamRepository.OnContinuityProgress(
+			b.Options.MediaId,
+			b.Options.EpisodeNumber,
+			b.Options.CurrentTime,
+			b.Options.Duration,
+		)
+	}
+
 	return h.RespondWithData(c, true)
 }
 

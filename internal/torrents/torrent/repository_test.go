@@ -117,6 +117,63 @@ func TestSelectedProviderDoesNotFallback(t *testing.T) {
 	require.Nil(t, ext)
 }
 
+func TestDefaultProviderDeterministicAndPrefersMain(t *testing.T) {
+	repo := newTorrentRepositoryForTests(map[string]*stubAnimeProvider{
+		"seadex":         newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeSpecial}),
+		"torrentiov2":    newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeSpecial}),
+		"nyaa":           newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeMain}),
+		"animetosho-new": newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeMain}),
+	}, testmocks.NewFakeMetadataProviderBuilder().Build())
+
+	// With no explicit default provider, selection must be deterministic and prefer "main" over "special".
+	for i := 0; i < 50; i++ {
+		ext, ok := repo.GetDefaultAnimeProviderExtension()
+		require.True(t, ok)
+		require.Equal(t, "animetosho-new", ext.GetID())
+	}
+
+	require.Equal(t, []string{"animetosho-new", "nyaa", "seadex", "torrentiov2"}, repo.GetAllAnimeProviderExtensionIds())
+
+	// If only special providers exist, fall back deterministically to the first sorted special provider.
+	specialOnly := newTorrentRepositoryForTests(map[string]*stubAnimeProvider{
+		"torrentiov2": newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeSpecial}),
+		"seadex":      newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeSpecial}),
+	}, testmocks.NewFakeMetadataProviderBuilder().Build())
+	for i := 0; i < 20; i++ {
+		ext, ok := specialOnly.GetDefaultAnimeProviderExtension()
+		require.True(t, ok)
+		require.Equal(t, "seadex", ext.GetID())
+	}
+}
+
+func TestResolveMagnetLinkFallsBackToInfoHashOnScrapeError(t *testing.T) {
+	provider := newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeMain})
+	provider.magnetErr = context.DeadlineExceeded
+	repo := newTorrentRepositoryForTests(map[string]*stubAnimeProvider{
+		"nyaa": provider,
+	}, testmocks.NewFakeMetadataProviderBuilder().Build())
+
+	hash := "09760b4724856e9d8eba76bfdfd00b079a2b3585"
+	magnet, err := repo.ResolveMagnetLink(&hibiketorrent.AnimeTorrent{
+		Provider: "nyaa",
+		Name:     "[EMBER] Solo Leveling S01",
+		Link:     "https://nyaa.si/view/2014129",
+		InfoHash: hash,
+	})
+	require.NoError(t, err)
+	require.Contains(t, magnet, "magnet:?xt=urn:btih:"+hash)
+	require.Contains(t, magnet, "dn=")
+
+	// Invalid/missing infoHash still propagates the scrape error.
+	_, err = repo.ResolveMagnetLink(&hibiketorrent.AnimeTorrent{
+		Provider: "nyaa",
+		Name:     "No Hash Release",
+		Link:     "https://nyaa.si/view/999",
+		InfoHash: "not-a-valid-hash",
+	})
+	require.Error(t, err)
+}
+
 func TestSearchAnimeSimpleFallbackDedupAndSorting(t *testing.T) {
 	metadataCache.Clear()
 	provider := newStubAnimeProvider(hibiketorrent.AnimeProviderSettings{Type: hibiketorrent.AnimeProviderTypeMain})
@@ -467,6 +524,7 @@ type stubAnimeProvider struct {
 	smartResults  []*hibiketorrent.AnimeTorrent
 	searchErr     error
 	smartErr      error
+	magnetErr     error
 
 	mu            sync.Mutex
 	searchCalls   int
@@ -503,6 +561,9 @@ func (s *stubAnimeProvider) GetTorrentInfoHash(torrent *hibiketorrent.AnimeTorre
 }
 
 func (s *stubAnimeProvider) GetTorrentMagnetLink(*hibiketorrent.AnimeTorrent) (string, error) {
+	if s.magnetErr != nil {
+		return "", s.magnetErr
+	}
 	return "magnet:?xt=urn:btih:test", nil
 }
 

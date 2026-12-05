@@ -188,13 +188,76 @@ func (s *AutoSelect) searchFromProvider(
 			continue
 		}
 
-		// Search loop with batch/single fallback
+		// Search with batch/single concurrency when batch search is enabled.
 		var allTorrents []*hibiketorrent.AnimeTorrent
 
-		for {
+		if searchOptions.Batch {
+			singleOpts := searchOptions
+			singleOpts.Batch = false
+
+			var (
+				batchData  *itorrent.SearchData
+				batchErr   error
+				singleData *itorrent.SearchData
+				singleErr  error
+				pairWG     sync.WaitGroup
+			)
+
+			pairWG.Add(2)
+			go func() {
+				defer pairWG.Done()
+				s.logger.Debug().
+					Str("provider", provider).
+					Bool("batch", true).
+					Int("episode", episodeNumber).
+					Interface("type", searchOptions.Type).
+					Str("resolution", resolution).
+					Msg("autoselect: Executing search")
+				batchData, batchErr = s.searchAnime(ctx, searchOptions)
+				logFound := 0
+				if batchData != nil {
+					logFound = len(batchData.Torrents)
+				}
+				s.logger.Debug().Str("provider", provider).Int("found", logFound).Msg("autoselect: Search completed")
+			}()
+			go func() {
+				defer pairWG.Done()
+				s.logger.Debug().
+					Str("provider", provider).
+					Bool("batch", false).
+					Int("episode", episodeNumber).
+					Interface("type", singleOpts.Type).
+					Str("resolution", resolution).
+					Msg("autoselect: Executing search")
+				singleData, singleErr = s.searchAnime(ctx, singleOpts)
+				logFound := 0
+				if singleData != nil {
+					logFound = len(singleData.Torrents)
+				}
+				s.logger.Debug().Str("provider", provider).Int("found", logFound).Msg("autoselect: Search completed")
+			}()
+			pairWG.Wait()
+
+			if batchErr != nil {
+				lastSearchErr = batchErr
+				s.logger.Warn().Err(batchErr).Str("provider", provider).Msg("autoselect: Batch search failed, using single episode results")
+			} else if batchData == nil || !s.validateBatchResults(batchData.Torrents) {
+				s.logger.Warn().Str("provider", provider).Msg("autoselect: Batch results insufficient, using single episode results")
+			} else {
+				s.logger.Debug().Str("provider", provider).Int("count", len(batchData.Torrents)).Msg("autoselect: Found valid batch torrents")
+				allTorrents = append(allTorrents, batchData.Torrents...)
+			}
+
+			if singleErr != nil {
+				lastSearchErr = singleErr
+			} else if singleData != nil && len(singleData.Torrents) > 0 {
+				s.logger.Debug().Str("provider", provider).Int("count", len(singleData.Torrents)).Msg("autoselect: Found single episode torrents")
+				allTorrents = append(allTorrents, singleData.Torrents...)
+			}
+		} else {
 			s.logger.Debug().
 				Str("provider", provider).
-				Bool("batch", searchOptions.Batch).
+				Bool("batch", false).
 				Int("episode", episodeNumber).
 				Interface("type", searchOptions.Type).
 				Str("resolution", resolution).
@@ -208,49 +271,11 @@ func (s *AutoSelect) searchFromProvider(
 			}
 			s.logger.Debug().Str("provider", provider).Int("found", logFound).Msg("autoselect: Search completed")
 
-			// error
 			if err != nil {
 				lastSearchErr = err
-				if searchOptions.Batch {
-					// Batch search failed, retry without batch
-					s.logger.Warn().Err(err).Str("provider", provider).Msg("autoselect: Batch search failed, retrying without batch")
-					searchOptions.Batch = false
-					continue
-				}
-				// Single search failed, break to try next resolution
-				break
-			}
-
-			// Handle batch results
-			if searchOptions.Batch {
-				if data == nil || !s.validateBatchResults(data.Torrents) {
-					s.logger.Warn().Str("provider", provider).Msg("autoselect: Batch results insufficient, retrying without batch")
-					searchOptions.Batch = false
-					continue
-				}
-
-				// Found valid batch, add to results
-				s.logger.Debug().Str("provider", provider).Int("count", len(data.Torrents)).Msg("autoselect: Found valid batch torrents")
-				allTorrents = append(allTorrents, data.Torrents...)
-
-				// Also search for single episodes to maximize results
-				s.logger.Debug().Str("provider", provider).Msg("autoselect: Searching for single episodes")
-				singleOpts := searchOptions
-				singleOpts.Batch = false
-
-				data2, err2 := s.searchAnime(ctx, singleOpts)
-				if err2 == nil && data2 != nil && len(data2.Torrents) > 0 {
-					s.logger.Debug().Str("provider", provider).Int("count", len(data2.Torrents)).Msg("autoselect: Found single episode torrents")
-					allTorrents = append(allTorrents, data2.Torrents...)
-				}
-				break
-			}
-
-			// Single episode search results
-			if data != nil && len(data.Torrents) > 0 {
+			} else if data != nil && len(data.Torrents) > 0 {
 				allTorrents = append(allTorrents, data.Torrents...)
 			}
-			break
 		}
 
 		// If we found results, return them unless more resolutions exist and none match active filters

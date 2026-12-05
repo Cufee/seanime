@@ -115,6 +115,35 @@ func (r *Repository) dropStalePlaybackTorrent(stream *playbackTorrent) {
 	r.client.removeTorrentFiles(infoHash)
 }
 
+func (r *Repository) beginPreloadRequest(ctx context.Context) (context.Context, func()) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	preloadCtx, cancel := context.WithCancel(ctx)
+	r.preloadCancelMu.Lock()
+	if r.preloadCancel != nil {
+		r.preloadCancel()
+	}
+	r.preloadCancel = cancel
+	r.preloadCancelMu.Unlock()
+
+	return preloadCtx, func() {
+		r.preloadCancelMu.Lock()
+		r.preloadCancel = nil
+		r.preloadCancelMu.Unlock()
+		cancel()
+	}
+}
+
+func (r *Repository) cancelInFlightPreload() {
+	r.preloadCancelMu.Lock()
+	if r.preloadCancel != nil {
+		r.preloadCancel()
+		r.preloadCancel = nil
+	}
+	r.preloadCancelMu.Unlock()
+}
+
 // StartStream is called by the client to start streaming a torrent
 func (r *Repository) StartStream(ctx context.Context, opts *StartStreamOptions) (err error) {
 	defer util.HandlePanicInModuleWithError("torrentstream/stream/StartStream", &err)
@@ -122,6 +151,7 @@ func (r *Repository) StartStream(ctx context.Context, opts *StartStreamOptions) 
 		return errors.New("browser playback requires the native player and a client ID")
 	}
 	startLaunchTime := time.Now()
+	r.cancelInFlightPreload()
 	requestId := r.incStartRequestId()
 	ctx, finishStart := r.beginStartRequest(ctx, requestId)
 	defer finishStart()
@@ -213,6 +243,10 @@ func (r *Repository) StartStream(ctx context.Context, opts *StartStreamOptions) 
 				prepared.CancelFunc()
 			}
 			r.preloadedStream = mo.None[*preloadedStream]()
+
+			// Promote the preloaded file from preload-only window to full playback priorities.
+			torrentToStream.File.Download()
+			r.setPriorityDownloadStrategy(torrentToStream.Torrent, torrentToStream.File)
 		} else {
 			// Different episode requested, cancel and drop the prepared stream
 			r.logger.Debug().Msgf(
@@ -524,6 +558,7 @@ func (r *Repository) StopStream(fromNativePlayer ...bool) error {
 	if !fromNative {
 		r.cancelStartRequest()
 	}
+	r.cancelInFlightPreload()
 
 	r.logger.Info().Msg("torrentstream: Stopping stream")
 	if r.directStreamManager != nil {
@@ -711,8 +746,27 @@ func preparedStreamOptions(opts *StartStreamOptions, stream *playbackTorrent) *S
 // PreloadStream starts pre-downloading a stream at reduced speed to avoid interfering with current playback
 func (r *Repository) PreloadStream(ctx context.Context, opts *StartStreamOptions) (err error) {
 	defer util.HandlePanicInModuleWithError("torrentstream/stream/PreloadStream", &err)
+	if opts == nil {
+		return fmt.Errorf("torrentstream: No preload options provided")
+	}
+	ctx, finishPreload := r.beginPreloadRequest(ctx)
+	defer finishPreload()
+
 	r.streamActionMu.Lock()
 	defer r.streamActionMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil
+	}
+
+	// Idempotent: if the requested episode is already preloaded, keep it.
+	if prepared, ok := r.preloadedStream.Get(); ok && streamOptionsMatch(opts, prepared.Options) {
+		r.logger.Debug().
+			Int("mediaId", opts.MediaId).
+			Int("episodeNumber", opts.EpisodeNumber).
+			Msg("torrentstream: Stream already preloaded for episode")
+		return nil
+	}
 
 	r.logger.Info().
 		Int("mediaId", opts.MediaId).
@@ -722,11 +776,7 @@ func (r *Repository) PreloadStream(ctx context.Context, opts *StartStreamOptions
 	// Cancel any existing prepared stream
 	if r.preloadedStream.IsPresent() {
 		r.logger.Debug().Msg("torrentstream: Cancelling existing preloaded stream")
-		prepared := r.preloadedStream.MustGet()
-		if prepared.CancelFunc != nil {
-			prepared.CancelFunc()
-		}
-		r.preloadedStream = mo.None[*preloadedStream]()
+		r.cancelPreparedStream()
 	}
 
 	// Get media info
@@ -735,11 +785,14 @@ func (r *Repository) PreloadStream(ctx context.Context, opts *StartStreamOptions
 		return err
 	}
 
-	// Find best torrent
+	// Find best torrent (preserving active file priorities on shared batch torrents)
 	var torrentToStream *playbackTorrent
 	if opts.AutoSelect {
-		torrentToStream, err = r.findBestTorrent(ctx, media, opts.AniDBEpisode, opts.EpisodeNumber)
+		torrentToStream, err = r.findBestTorrent(ctx, media, opts.AniDBEpisode, opts.EpisodeNumber, true)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
 			r.logger.Error().Err(err).Msg("torrentstream: Failed to find torrent for preloading")
 			return err
 		}
@@ -747,8 +800,11 @@ func (r *Repository) PreloadStream(ctx context.Context, opts *StartStreamOptions
 		if opts.Torrent == nil {
 			return fmt.Errorf("torrentstream: No torrent provided")
 		}
-		torrentToStream, err = r.findBestTorrentFromManualSelection(ctx, opts.Torrent, media, opts.AniDBEpisode, opts.FileIndex)
+		torrentToStream, err = r.findBestTorrentFromManualSelection(ctx, opts.Torrent, media, opts.AniDBEpisode, opts.FileIndex, true)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
 			r.logger.Error().Err(err).Msg("torrentstream: Failed to select torrent for preloading")
 			return err
 		}

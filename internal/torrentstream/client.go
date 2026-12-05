@@ -300,6 +300,19 @@ func (c *Client) GetExternalPlayerStreamingUrl() string {
 	return ret
 }
 
+func (c *Client) HasLoadedTorrent(infoHash string) (*torrent.Torrent, bool) {
+	if c == nil || c.torrentClient.IsAbsent() || strings.TrimSpace(infoHash) == "" {
+		return nil, false
+	}
+	target := strings.ToLower(strings.TrimSpace(infoHash))
+	for _, t := range c.torrentClient.MustGet().Torrents() {
+		if t != nil && t.Info() != nil && strings.ToLower(t.InfoHash().HexString()) == target {
+			return t, true
+		}
+	}
+	return nil, false
+}
+
 func (c *Client) AddTorrent(ctx context.Context, id string) (*torrent.Torrent, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -383,12 +396,23 @@ func (c *Client) addTorrentMagnet(ctx context.Context, magnet string) (*torrent.
 		return nil, err
 	}
 
+	// Add supplemental trackers before waiting for metadata so public magnets
+	// discover peers faster instead of waiting until GotInfo completes.
+	addedPreMetadataTrackers := false
+	if c.repository.acceleratedStartup && t.Info() == nil {
+		c.repository.logger.Debug().Msg("torrentstream: Adding supplemental trackers before metadata retrieval")
+		t.AddTrackers(getSupplementalTrackers())
+		addedPreMetadataTrackers = true
+	}
+
 	c.repository.logger.Trace().Msgf("torrentstream: Waiting to retrieve torrent info")
 	startMetadata := time.Now()
 	select {
 	case <-t.GotInfo():
 		c.lastMetadataDuration = time.Since(startMetadata)
-		c.onTorrentInfoLoaded(t)
+		if !addedPreMetadataTrackers {
+			c.onTorrentInfoLoaded(t)
+		}
 		break
 	case <-t.Closed():
 		//t.Drop()
@@ -712,10 +736,6 @@ func (c *Client) readyToStream() bool {
 		return false
 	}
 
-	if file.BytesCompleted() == fileSize {
-		return true
-	}
-
 	// Calculate the starting piece index of the file
 	firstPieceIdx := fileOffset / pieceLen
 	fileLastPieceIdx := (fileOffset + fileSize - 1) / pieceLen
@@ -738,14 +758,32 @@ func (c *Client) readyToStream() bool {
 		return false
 	}
 
-	// Check if all pieces in the range are complete
+	// Check if all pieces in the initial playback range are complete
 	for idx := firstPieceIdx; idx <= endPieceIdx; idx++ {
 		if !torrent.Piece(int(idx)).State().Complete {
 			return false
 		}
 	}
 
+	// Container formats such as MKV (Cues) and MP4 (moov) are probed at EOF on
+	// startup by players like libmpv/FFmpeg. Ensure the final piece is ready too
+	// so the client does not stall waiting for it after receiving the stream URL.
+	if fileLastPieceIdx > endPieceIdx && fileLastPieceIdx < int64(torrent.NumPieces()) && needsTrailingMetadataPiece(file.DisplayPath()) {
+		if !torrent.Piece(int(fileLastPieceIdx)).State().Complete {
+			return false
+		}
+	}
+
 	return true
+}
+
+func needsTrailingMetadataPiece(displayPath string) bool {
+	switch strings.ToLower(filepath.Ext(displayPath)) {
+	case ".mkv", ".mp4", ".m4v", ".mov", ".webm", ".mka":
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Client) ResetBaselines() {

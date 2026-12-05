@@ -199,13 +199,15 @@ func (pm *priorityManager) updatePriorities() {
 	// Collect all needed piece ranges from all active readers
 	neededPieces := make(map[int64]torrent.PiecePriority)
 
+	isStartup := time.Since(pm.createdAt) < 60*time.Second
+	headEndPieceIdx := fileFirstPieceIdx + (8 * 1024 * 1024 / pieceLength)
+	tailStartPieceIdx := fileLastPieceIdx - (4 * 1024 * 1024 / pieceLength)
+	tailImmediateStartIdx := tailImmediateStartPieceIdx(fileFirstPieceIdx, fileLastPieceIdx, pieceLength)
+
 	for _, reader := range pm.readers {
 		position := reader.position
 		// Remove 1MB from the position (for subtitle cluster)
 		position -= 1 * 1024 * 1024
-		if position < 0 {
-			position = 0
-		}
 		if position < 0 {
 			position = 0
 		}
@@ -255,11 +257,17 @@ func (pm *priorityManager) updatePriorities() {
 		}
 	}
 
-	// Reset only pieces changed by this manager. Scanning the full file here can delay HTTP range responses on large torrents.
-	isStartup := time.Since(pm.createdAt) < 60*time.Second
-	headEndPieceIdx := fileFirstPieceIdx + (8 * 1024 * 1024 / pieceLength)
-	tailStartPieceIdx := fileLastPieceIdx - (4 * 1024 * 1024 / pieceLength)
+	// Keep the trailing metadata pieces (MKV Cues / MP4 moov) at Now priority during
+	// startup until they complete so sequential head readers cannot starve initial EOF probes.
+	if isStartup {
+		for idx := tailImmediateStartIdx; idx <= fileLastPieceIdx; idx++ {
+			if idx >= 0 && idx < numTorrentPieces && !t.Piece(int(idx)).State().Complete {
+				neededPieces[idx] = torrent.PiecePriorityNow
+			}
+		}
+	}
 
+	// Reset only pieces changed by this manager. Scanning the full file here can delay HTTP range responses on large torrents.
 	next := make(map[int64]torrent.PiecePriority, len(neededPieces)+len(pm.set))
 	for idx, priority := range pm.set {
 		if _, needed := neededPieces[idx]; needed {
@@ -463,10 +471,43 @@ func (rs *ReadSeeker) Close() error {
 	return rs.closeErr
 }
 
+func tailImmediateStartPieceIdx(fileFirstPieceIdx, fileLastPieceIdx, pieceLength int64) int64 {
+	if pieceLength <= 0 || fileLastPieceIdx <= fileFirstPieceIdx {
+		return fileLastPieceIdx
+	}
+	// Prioritize the final 1 MiB (at least the last piece) at PiecePriorityNow for MKV Cues / MP4 moov
+	// so it finishes alongside the initial head pieces without inflating startup bytes.
+	spanPieces := int64(1*1024*1024) / pieceLength
+	if spanPieces < 1 {
+		spanPieces = 1
+	}
+	start := fileLastPieceIdx - (spanPieces - 1)
+	if start < fileFirstPieceIdx {
+		start = fileFirstPieceIdx
+	}
+	return start
+}
+
+func headImmediateEndPieceIdx(fileFirstPieceIdx, fileLastPieceIdx, pieceLength int64) int64 {
+	if pieceLength <= 0 || fileLastPieceIdx <= fileFirstPieceIdx {
+		return fileFirstPieceIdx
+	}
+	var numRequired int64 = 2
+	if pieceLength >= 2*1024*1024 {
+		numRequired = 1
+	}
+	end := fileFirstPieceIdx + numRequired - 1
+	if end > fileLastPieceIdx {
+		end = fileLastPieceIdx
+	}
+	return end
+}
+
 // PrioritizeDownloadPieces sets piece priorities for the initial download windows.
-// First 8 MiB: Immediate (torrent.PiecePriorityNow)
-// Next 24 MiB: Readahead (torrent.PiecePriorityReadahead)
-// Last 4 MiB: High (torrent.PiecePriorityHigh)
+// Critical startup head (first 1-2 pieces) and final 1 MiB (at least the last piece): Now (torrent.PiecePriorityNow)
+// Remainder of first 8 MiB: Next (torrent.PiecePriorityNext)
+// Next 24 MiB after head: Readahead (torrent.PiecePriorityReadahead)
+// Preceding tail (last 4 MiB up to final 1 MiB): High (torrent.PiecePriorityHigh)
 func PrioritizeDownloadPieces(t *torrent.Torrent, file *torrent.File, logger *zerolog.Logger) {
 	if t == nil || file == nil || t.Info() == nil {
 		return
@@ -478,6 +519,9 @@ func PrioritizeDownloadPieces(t *torrent.Torrent, file *torrent.File, logger *ze
 
 	fileOffset := file.Offset()
 	fileLength := file.Length()
+	if fileLength <= 0 {
+		return
+	}
 	numTorrentPieces := int64(t.NumPieces())
 
 	firstPieceIdx := fileOffset / pieceLength
@@ -487,32 +531,96 @@ func PrioritizeDownloadPieces(t *torrent.Torrent, file *torrent.File, logger *ze
 		if offset < 0 {
 			offset = 0
 		}
-		if offset > fileLength {
-			offset = fileLength
+		if offset >= fileLength {
+			offset = fileLength - 1
 		}
 		return (fileOffset + offset) / pieceLength
 	}
 
+	headNowEndIdx := headImmediateEndPieceIdx(firstPieceIdx, endPieceIdx, pieceLength)
 	immediateEndIdx := getPieceIdx(8 * 1024 * 1024)
 	readaheadEndIdx := getPieceIdx((8 + 24) * 1024 * 1024)
 	finalStartIdx := getPieceIdx(fileLength - 4*1024*1024)
+	tailImmediateStartIdx := tailImmediateStartPieceIdx(firstPieceIdx, endPieceIdx, pieceLength)
 
 	if logger != nil {
-		logger.Debug().Msgf("torrentutil: Prioritizing pieces for file %s. Immediate: [%d-%d], Readahead: [%d-%d], Final: [%d-%d]",
-			file.DisplayPath(), firstPieceIdx, immediateEndIdx, immediateEndIdx+1, readaheadEndIdx, finalStartIdx, endPieceIdx)
+		logger.Debug().Msgf("torrentutil: Prioritizing pieces for file %s. HeadNow: [%d-%d], HeadNext: [%d-%d], Readahead: [%d-%d], FinalHigh: [%d-%d], FinalNow: [%d-%d]",
+			file.DisplayPath(), firstPieceIdx, headNowEndIdx, headNowEndIdx+1, immediateEndIdx, immediateEndIdx+1, readaheadEndIdx, finalStartIdx, tailImmediateStartIdx-1, tailImmediateStartIdx, endPieceIdx)
 	}
 
 	for idx := firstPieceIdx; idx <= endPieceIdx; idx++ {
 		if idx >= 0 && idx < numTorrentPieces {
 			piece := t.Piece(int(idx))
-			if idx <= immediateEndIdx {
+			if idx <= headNowEndIdx || idx >= tailImmediateStartIdx {
 				piece.SetPriority(torrent.PiecePriorityNow)
+			} else if idx <= immediateEndIdx {
+				piece.SetPriority(torrent.PiecePriorityNext)
 			} else if idx <= readaheadEndIdx {
 				piece.SetPriority(torrent.PiecePriorityReadahead)
 			} else if idx >= finalStartIdx {
 				piece.SetPriority(torrent.PiecePriorityHigh)
 			} else {
 				piece.SetPriority(torrent.PiecePriorityNormal)
+			}
+		}
+	}
+}
+
+// PrioritizePreloadPieces prioritizes only the initial startup window and trailing
+// metadata pieces for a preloaded next episode so playback starts immediately without
+// downloading the entire file or starving the active episode.
+func PrioritizePreloadPieces(t *torrent.Torrent, file *torrent.File, highPriority bool, logger *zerolog.Logger) {
+	if t == nil || file == nil || t.Info() == nil {
+		return
+	}
+	pieceLength := t.Info().PieceLength
+	if pieceLength <= 0 {
+		return
+	}
+
+	fileOffset := file.Offset()
+	fileLength := file.Length()
+	if fileLength <= 0 {
+		return
+	}
+	numTorrentPieces := int64(t.NumPieces())
+
+	firstPieceIdx := fileOffset / pieceLength
+	endPieceIdx := (fileOffset + fileLength - 1) / pieceLength
+
+	getPieceIdx := func(offset int64) int64 {
+		if offset < 0 {
+			offset = 0
+		}
+		if offset >= fileLength {
+			offset = fileLength - 1
+		}
+		return (fileOffset + offset) / pieceLength
+	}
+
+	headEndIdx := getPieceIdx(8 * 1024 * 1024)
+	tailStartIdx := tailImmediateStartPieceIdx(firstPieceIdx, endPieceIdx, pieceLength)
+	targetPriority := torrent.PiecePriorityReadahead
+	if highPriority {
+		targetPriority = torrent.PiecePriorityNow
+	}
+
+	if logger != nil {
+		logger.Debug().Msgf("torrentutil: Prioritizing preload pieces for file %s. Head: [%d-%d], Tail: [%d-%d], Priority: %v",
+			file.DisplayPath(), firstPieceIdx, headEndIdx, tailStartIdx, endPieceIdx, targetPriority)
+	}
+
+	// Clear file-level priority first so middle pieces remain None; piece-level
+	// priorities below raise only the head and tail startup windows.
+	file.SetPriority(torrent.PiecePriorityNone)
+
+	for idx := firstPieceIdx; idx <= endPieceIdx; idx++ {
+		if idx >= 0 && idx < numTorrentPieces {
+			piece := t.Piece(int(idx))
+			if idx <= headEndIdx || idx >= tailStartIdx {
+				piece.SetPriority(targetPriority)
+			} else {
+				piece.SetPriority(torrent.PiecePriorityNone)
 			}
 		}
 	}
@@ -537,10 +645,14 @@ func PrioritizeRangeRequestPieces(rangeHeader string, t *torrent.Torrent, file *
 	// Calculate file's pieces range
 	fileOffset := file.Offset()
 	fileLength := file.Length()
+	if fileLength <= 0 {
+		return
+	}
 	numTorrentPieces := int64(t.NumPieces())
 
 	firstFilePieceIdx := fileOffset / pieceLen
 	endFilePieceIdx := (fileOffset + fileLength - 1) / pieceLen
+	tailImmediateStartIdx := tailImmediateStartPieceIdx(firstFilePieceIdx, endFilePieceIdx, pieceLen)
 
 	// Calculate the piece index for this seek offset with small padding
 	// Subtract a small amount to ensure we don't miss the beginning of a needed piece
@@ -565,9 +677,12 @@ func PrioritizeRangeRequestPieces(rangeHeader string, t *torrent.Torrent, file *
 			seekPieceIdx, seekPieceIdx+numPiecesToPrioritize-1)
 	}
 
-	// Set normal priority for pieces far from current position
+	// Set normal priority for pieces far from current position, preserving incomplete tail metadata pieces.
 	for idx := firstFilePieceIdx; idx <= endFilePieceIdx; idx++ {
 		if idx >= 0 && idx < numTorrentPieces {
+			if idx >= tailImmediateStartIdx && !t.Piece(int(idx)).State().Complete {
+				continue
+			}
 			// Don't touch the beginning pieces and don't touch pieces near the seek point
 			if idx > firstFilePieceIdx+100 && idx < seekPieceIdx-100 ||
 				idx > seekPieceIdx+numPiecesToPrioritize+100 {
@@ -595,7 +710,7 @@ func PrioritizeRangeRequestPieces(rangeHeader string, t *torrent.Torrent, file *
 
 	nextReadStart := seekPieceIdx + numPiecesToPrioritize
 	nextReadCount := int64(100) // 100 additional pieces for nextRead
-	if nextReadStart+nextReadCount > endFilePieceIdx {
+	if nextReadStart+nextReadCount > endFilePieceIdx+1 {
 		nextReadCount = endFilePieceIdx - nextReadStart + 1
 	}
 
@@ -606,23 +721,30 @@ func PrioritizeRangeRequestPieces(rangeHeader string, t *torrent.Torrent, file *
 		}
 		for idx := nextReadStart; idx < nextReadStart+nextReadCount; idx++ {
 			if idx >= 0 && idx < numTorrentPieces {
+				if idx >= tailImmediateStartIdx && !t.Piece(int(idx)).State().Complete {
+					continue
+				}
 				t.Piece(int(idx)).SetPriority(torrent.PiecePriorityNext)
 			}
 		}
 	}
 
+	readAheadStart := nextReadStart + nextReadCount
 	readAheadCount := int64(100)
-	if nextReadStart+readAheadCount > endFilePieceIdx {
-		readAheadCount = endFilePieceIdx - nextReadStart + 1
+	if readAheadStart+readAheadCount > endFilePieceIdx+1 {
+		readAheadCount = endFilePieceIdx - readAheadStart + 1
 	}
 
 	if readAheadCount > 0 {
 		if logger != nil {
 			logger.Debug().Msgf("torrentutil: Setting read ahead priority for pieces %d to %d",
-				nextReadStart, nextReadStart+readAheadCount-1)
+				readAheadStart, readAheadStart+readAheadCount-1)
 		}
-		for idx := nextReadStart; idx < nextReadStart+readAheadCount; idx++ {
+		for idx := readAheadStart; idx < readAheadStart+readAheadCount; idx++ {
 			if idx >= 0 && idx < numTorrentPieces {
+				if idx >= tailImmediateStartIdx && !t.Piece(int(idx)).State().Complete {
+					continue
+				}
 				t.Piece(int(idx)).SetPriority(torrent.PiecePriorityReadahead)
 			}
 		}

@@ -10,10 +10,15 @@ import (
 	torrentanalyzer "seanime/internal/torrents/analyzer"
 	"seanime/internal/util"
 	"strconv"
+	"strings"
 
 	"github.com/anacrolix/torrent"
 	"github.com/samber/lo"
 )
+
+type loadedTorrentLookup interface {
+	HasLoadedTorrent(infoHash string) (*torrent.Torrent, bool)
+}
 
 const (
 	MaxTorrentCandidatesToCheck = 3
@@ -108,31 +113,49 @@ func (s *AutoSelect) selectFileFromTorrentClient(
 ) (res *Result, err error) {
 	defer util.HandlePanicInModuleWithError("autoselect/selectFileFromTorrentClient", &err)
 
-	s.logger.Trace().Msgf("autoselect: Getting torrent magnet")
-	magnet, err := providerExt.GetProvider().GetTorrentMagnetLink(t)
-	if err != nil {
-		s.logger.Warn().Err(err).Msgf("autoselect: Error scraping magnet link for %s", t.Link)
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	s.logger.Debug().Msgf("autoselect: Adding torrent %s from magnet", t.Link)
-
-	addedTorrent, err := client.AddTorrent(ctx, magnet)
-	if err != nil {
-		s.logger.Warn().Err(err).Msgf("autoselect: Error adding torrent %s", t.Link)
-		return nil, err
+	var addedTorrent *torrent.Torrent
+	reusedLoaded := false
+	if t.InfoHash != "" {
+		if lookup, ok := client.(loadedTorrentLookup); ok {
+			if existing, found := lookup.HasLoadedTorrent(t.InfoHash); found {
+				s.logger.Debug().Str("infoHash", t.InfoHash).Msg("autoselect: Reusing already-loaded torrent without magnet scrape")
+				addedTorrent = existing
+				reusedLoaded = true
+			}
+		}
 	}
 
-	// Override magnet link
-	t.MagnetLink = magnet
+	if addedTorrent == nil {
+		s.logger.Trace().Msgf("autoselect: Getting torrent magnet")
+		magnet, resolveErr := s.torrentRepository.ResolveMagnetLink(t)
+		if resolveErr != nil {
+			s.logger.Warn().Err(resolveErr).Msgf("autoselect: Error resolving magnet link for %s", t.Link)
+			return nil, resolveErr
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		s.logger.Debug().Msgf("autoselect: Adding torrent %s from magnet", t.Link)
+
+		addedTorrent, err = client.AddTorrent(ctx, magnet)
+		if err != nil {
+			s.logger.Warn().Err(err).Msgf("autoselect: Error adding torrent %s", t.Link)
+			return nil, err
+		}
+
+		// Override magnet link
+		t.MagnetLink = magnet
+	}
+
+	preserve, hasPreserve := ctx.Value(preserveFileKey).(preserveFileSpec)
 
 	// Only one file, use it
 	if len(addedTorrent.Files()) == 1 {
 		tFile := addedTorrent.Files()[0]
-		addedTorrent.DownloadAll()
+		if !hasPreserve {
+			addedTorrent.DownloadAll()
+		}
 		return &Result{
 			Torrent:         addedTorrent,
 			File:            tFile,
@@ -149,8 +172,11 @@ func (s *AutoSelect) selectFileFromTorrentClient(
 		return nil, fmt.Errorf("no files found")
 	}
 
-	// Remove the torrent
+	// Remove the torrent on mismatch only if it wasn't already loaded (e.g. active stream).
 	cancel := func() {
+		if reusedLoaded {
+			return
+		}
 		go func() {
 			_ = client.RemoveTorrent(addedTorrent.InfoHash().AsString())
 		}()
@@ -177,14 +203,21 @@ func (s *AutoSelect) selectFileFromTorrentClient(
 		return nil, fmt.Errorf("episode not found")
 	}
 
-	// Download the file and unselect the rest
+	preserveSameTorrent := hasPreserve && strings.EqualFold(preserve.infoHash, addedTorrent.InfoHash().HexString())
+
+	// Download the file and unselect the rest (never deprioritizing an active preserved file).
 	for i, f := range addedTorrent.Files() {
 		if i != analysisFile.GetIndex() {
+			if preserveSameTorrent && f.Path() == preserve.filePath {
+				continue
+			}
 			f.SetPriority(torrent.PiecePriorityNone)
 		}
 	}
 	tFile := addedTorrent.Files()[analysisFile.GetIndex()]
-	tFile.Download()
+	if !hasPreserve {
+		tFile.Download()
+	}
 
 	s.log(fmt.Sprintf("Selected file: %s", tFile.DisplayPath()))
 

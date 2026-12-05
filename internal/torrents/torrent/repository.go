@@ -3,6 +3,7 @@ package torrent
 import (
 	"seanime/internal/api/metadata_provider"
 	"seanime/internal/extension"
+	hibiketorrent "seanime/internal/extension/hibike/torrent"
 	"seanime/internal/util"
 	"seanime/internal/util/result"
 	"slices"
@@ -113,17 +114,29 @@ func (r *Repository) SetSettings(s *RepositorySettings) {
 	r.reloadExtensions()
 }
 
+func (r *Repository) defaultAnimeProviderIDLocked() string {
+	ids := r.GetAllAnimeProviderExtensionIds()
+	if len(ids) == 0 {
+		return ""
+	}
+	// Prefer general ("main") providers over curated/special providers (e.g. SeaDex)
+	// when no explicit default provider is configured.
+	for _, id := range ids {
+		if ext, ok := r.GetAnimeProviderExtension(id); ok && ext.GetProvider().GetSettings().Type == hibiketorrent.AnimeProviderTypeMain {
+			return id
+		}
+	}
+	return ids[0]
+}
+
 func (r *Repository) GetDefaultAnimeProviderExtension() (extension.AnimeTorrentProviderExtension, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	id := r.settings.DefaultAnimeProvider
-	// if no selected default provider, get the first one
+	// if no selected default provider, get the first main provider deterministically
 	if id == "" {
-		ids := r.GetAllAnimeProviderExtensionIds()
-		if len(ids) > 0 {
-			id = ids[0]
-		}
+		id = r.defaultAnimeProviderIDLocked()
 		if id == "" {
 			return nil, false
 		}
@@ -150,10 +163,7 @@ func (r *Repository) GetAutoSelectProviderExtension() (extension.AnimeTorrentPro
 	if provider == "" {
 		id := r.settings.DefaultAnimeProvider
 		if id == "" {
-			ids := r.GetAllAnimeProviderExtensionIds()
-			if len(ids) > 0 {
-				id = ids[0]
-			}
+			id = r.defaultAnimeProviderIDLocked()
 			if id == "" {
 				return nil, false
 			}
@@ -175,8 +185,8 @@ func (r *Repository) GetAnimeProviderExtensionOrFirst(id string) (extension.Anim
 		// check if we find the default extension
 		if r.settings.DefaultAnimeProvider != "" && slices.Contains(ids, r.settings.DefaultAnimeProvider) {
 			id = r.settings.DefaultAnimeProvider
-		} else if len(ids) > 0 {
-			id = ids[0]
+		} else if fallback := r.defaultAnimeProviderIDLocked(); fallback != "" {
+			id = fallback
 		} else {
 			return nil, false
 		}
@@ -200,6 +210,7 @@ func (r *Repository) GetAllAnimeProviderExtensionIds() []string {
 		ids = append(ids, id)
 		return true
 	})
+	slices.Sort(ids)
 	return ids
 }
 

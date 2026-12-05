@@ -11,6 +11,7 @@ import (
 	itorrent "seanime/internal/torrents/torrent"
 	"seanime/internal/util"
 	"seanime/internal/util/filecache"
+	"sync"
 	"testing"
 	"time"
 
@@ -690,4 +691,88 @@ func TestGetProvidersToSearch(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+type delayedBatchSingleProvider struct {
+	delay     time.Duration
+	mu        sync.Mutex
+	inFlight  int
+	maxFlight int
+}
+
+func (p *delayedBatchSingleProvider) Search(_ hibiketorrent.AnimeSearchOptions) ([]*hibiketorrent.AnimeTorrent, error) {
+	return nil, nil
+}
+
+func (p *delayedBatchSingleProvider) SmartSearch(opts hibiketorrent.AnimeSmartSearchOptions) ([]*hibiketorrent.AnimeTorrent, error) {
+	p.mu.Lock()
+	p.inFlight++
+	if p.inFlight > p.maxFlight {
+		p.maxFlight = p.inFlight
+	}
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.inFlight--
+		p.mu.Unlock()
+	}()
+
+	time.Sleep(p.delay)
+	if opts.Batch {
+		return []*hibiketorrent.AnimeTorrent{
+			{Name: "[EMBER] Finished Show S01 (Batch) [1080p Dual Audio]", InfoHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Seeders: 100, IsBatch: true, Provider: "fake-provider"},
+			{Name: "[Judas] Finished Show S01 (Batch) [1080p Dual Audio]", InfoHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Seeders: 80, IsBatch: true, Provider: "fake-provider"},
+		}, nil
+	}
+	return []*hibiketorrent.AnimeTorrent{
+		{Name: "[SubsPlease] Finished Show - 04 (1080p) [12345678].mkv", InfoHash: "cccccccccccccccccccccccccccccccccccccccc", Seeders: 50, IsBatch: false, Provider: "fake-provider"},
+	}, nil
+}
+
+func (p *delayedBatchSingleProvider) GetTorrentInfoHash(torrent *hibiketorrent.AnimeTorrent) (string, error) {
+	return torrent.InfoHash, nil
+}
+
+func (p *delayedBatchSingleProvider) GetTorrentMagnetLink(torrent *hibiketorrent.AnimeTorrent) (string, error) {
+	return torrent.MagnetLink, nil
+}
+
+func (p *delayedBatchSingleProvider) GetLatest() ([]*hibiketorrent.AnimeTorrent, error) {
+	return nil, nil
+}
+
+func (p *delayedBatchSingleProvider) GetSettings() hibiketorrent.AnimeProviderSettings {
+	return hibiketorrent.AnimeProviderSettings{
+		CanSmartSearch:     true,
+		SmartSearchFilters: []hibiketorrent.AnimeProviderSmartSearchFilter{hibiketorrent.AnimeProviderSmartSearchFilterBatch, hibiketorrent.AnimeProviderSmartSearchFilterResolution},
+		Type:               hibiketorrent.AnimeProviderTypeMain,
+	}
+}
+
+func TestParallelBatchAndSingleSearchLatency(t *testing.T) {
+	provider := &delayedBatchSingleProvider{delay: 150 * time.Millisecond}
+	as := setupTestAutoSelect(t, provider)
+
+	media := createTestMedia(t)
+	media.ID = 9001
+	status := anilist.MediaStatusFinished
+	media.Status = &status
+	media.Episodes = new(12)
+	media.Title = &anilist.CompleteAnime_Title{Romaji: new("Finished Show"), English: new("Finished Show")}
+
+	torrents, err := as.search(context.Background(), media, 4, &anime.AutoSelectProfile{Resolutions: []string{"1080p"}})
+
+	require.NoError(t, err)
+	require.Len(t, torrents, 3)
+	require.Equal(t, 2, provider.maxFlight, "expected batch and single SmartSearch to execute concurrently")
+}
+
+func TestMatchesProfileRespectsDubFilter(t *testing.T) {
+	as := setupTestAutoSelect(t, &TestSearchProvider{CanSmartSearch: true})
+	jpOnly := &hibiketorrent.AnimeTorrent{Name: "[SubsPlease] Overgeared - 05 (1080p) [6B7CE65D].mkv", Seeders: 40}
+	dualAudio := &hibiketorrent.AnimeTorrent{Name: "[Judas] Overgeared - S01E05 [1080p][Dual-Audio].mkv", Seeders: 40}
+
+	enDubProfile := &anime.AutoSelectProfile{Resolutions: []string{"1080p"}, DubLanguage: "en"}
+	assert.False(t, as.MatchesProfile(jpOnly, enDubProfile))
+	assert.True(t, as.MatchesProfile(dualAudio, enDubProfile))
 }

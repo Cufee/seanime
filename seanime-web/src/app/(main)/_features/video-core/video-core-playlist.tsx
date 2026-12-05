@@ -25,6 +25,7 @@ import {
     __torrentStream_currentSessionAutoSelectAtom,
 } from "@/app/(main)/entry/_containers/torrent-stream/torrent-stream-page"
 import { useHandlePlayMedia } from "@/app/(main)/entry/_lib/handle-play-media"
+import { useServerStatus } from "@/app/(main)/_hooks/use-server-status"
 import { HoverCard } from "@/components/ui/hover-card"
 import { logger } from "@/lib/helpers/debug"
 import { atom, useAtomValue } from "jotai"
@@ -135,8 +136,11 @@ export function useVideoCorePlaylist() {
     const { handleStreamSelection: handleDebridstreamSelection, handleAutoSelectStream: handleDebridstreamAutoSelect } = useHandleStartDebridStream()
     const { playMediaFile } = useHandlePlayMedia()
 
+    const serverStatus = useServerStatus()
+
     // If user is auto-selecting the torrent
-    const [torrentStream_currentSessionAutoSelect] = useAtom(__torrentStream_currentSessionAutoSelectAtom)
+    const [torrentStream_sessionAutoSelect] = useAtom(__torrentStream_currentSessionAutoSelectAtom)
+    const torrentStream_currentSessionAutoSelect = torrentStream_sessionAutoSelect ?? (serverStatus?.torrentstreamSettings?.autoSelect ?? false)
     const [debridStream_currentSessionAutoSelect] = useAtom(__debridStream_currentSessionAutoSelectAtom)
     // If user is auto-selecting the file
     const [torrentStream_autoSelectFile] = useAtom(__torrentStream_autoSelectFileAtom)

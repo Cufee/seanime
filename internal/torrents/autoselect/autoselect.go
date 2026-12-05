@@ -106,6 +106,37 @@ const statusKey contextKey = "autoselect-status"
 
 const freshSearchKey contextKey = "autoselect-fresh-search"
 
+const preserveFileKey contextKey = "autoselect-preserve-file"
+
+type preserveFileSpec struct {
+	infoHash string
+	filePath string
+}
+
+// WithPreserveFile tells torrent file selection not to deprioritize an active
+// file when preloading another file from the same multi-file torrent.
+func WithPreserveFile(ctx context.Context, infoHash string, filePath string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if infoHash == "" || filePath == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, preserveFileKey, preserveFileSpec{
+		infoHash: infoHash,
+		filePath: filePath,
+	})
+}
+
+// MatchesProfile reports whether a torrent still satisfies all active filters
+// in the resolved AutoSelectProfile (including per-anime dubLanguage and includeTerms).
+func (s *AutoSelect) MatchesProfile(t *hibiketorrent.AnimeTorrent, profile *anime.AutoSelectProfile) bool {
+	if t == nil {
+		return false
+	}
+	return len(s.filter([]*hibiketorrent.AnimeTorrent{t}, profile)) > 0
+}
+
 func (s *AutoSelect) updateStatus(status StreamAutoSelectStatusPayload) {
 	if s.onStatus != nil {
 		s.onStatus(status)

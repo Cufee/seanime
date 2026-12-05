@@ -206,7 +206,7 @@ export function TorrentstreamSettings(props: TorrentstreamSettingsProps) {
 
                                     <Field.Switch
                                         side="right"
-                                        name="disableIPv6"
+                                        name="disableIPV6"
                                         label="Disable IPv6"
                                     />
 

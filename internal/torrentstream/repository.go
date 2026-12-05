@@ -65,9 +65,20 @@ type (
 		startCancelMu         sync.Mutex
 		startCancel           context.CancelFunc
 		startCancelId         uint64
+		preloadCancelMu       sync.Mutex
+		preloadCancel         context.CancelFunc
+		batchReuseMu          sync.RWMutex
+		lastAutoSelectedBatch *autoSelectedBatch
 		shouldPreloadStream   atomic.Bool // Flag on whether the client should prepare a stream
 
 		acceleratedStartup bool
+	}
+
+	autoSelectedBatch struct {
+		MediaID            int
+		ProfileFingerprint string
+		InfoHash           string
+		OriginalTorrent    *hibiketorrent.AnimeTorrent
 	}
 
 	Settings struct {

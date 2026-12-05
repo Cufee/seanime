@@ -44,7 +44,7 @@ type TorrentStreamPageProps = {
 }
 
 export const __torrentStream_autoSelectFileAtom = atomWithStorage("sea-torrentstream-auto-select-file", true)
-export const __torrentStream_currentSessionAutoSelectAtom = atom(false)
+export const __torrentStream_currentSessionAutoSelectAtom = atom<boolean | null>(null)
 
 export function TorrentStreamPage(props: TorrentStreamPageProps) {
 
@@ -67,7 +67,8 @@ export function TorrentStreamPage(props: TorrentStreamPageProps) {
 
     React.useEffect(() => setSelectedEpisodeNumber(null), [entry.mediaId])
 
-    const [autoSelect, setAutoSelect] = useAtom(__torrentStream_currentSessionAutoSelectAtom)
+    const [sessionAutoSelect, setAutoSelect] = useAtom(__torrentStream_currentSessionAutoSelectAtom)
+    const autoSelect = sessionAutoSelect ?? (serverStatus?.torrentstreamSettings?.autoSelect ?? false)
 
     const [autoSelectFile, setAutoSelectFile] = useAtom(__torrentStream_autoSelectFileAtom)
 

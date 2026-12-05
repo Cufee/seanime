@@ -2,9 +2,12 @@ package torrentstream
 
 import (
 	"context"
+	"seanime/internal/library/anime"
 	"seanime/internal/mediacore"
 	"seanime/internal/mediaplayers/mediaplayer"
 	"seanime/internal/player"
+	"strconv"
+	"time"
 )
 
 type (
@@ -135,4 +138,79 @@ func (r *Repository) listenToMediacoreEvents() {
 			}
 		}
 	}(subscriber)
+}
+
+// OnContinuityProgress triggers server-side next-episode preloading for externalPlayerLink
+// clients (such as Apple TV / iOS players) that report progress via PATCH /api/v1/continuity/item
+// rather than mediacore or desktop mediaplayer sockets.
+func (r *Repository) OnContinuityProgress(mediaId int, episodeNumber int, currentTime float64, duration float64) {
+	if r == nil || !r.IsEnabled() || mediaId <= 0 || episodeNumber <= 0 || duration <= 0 {
+		return
+	}
+	if currentTime/duration < 0.5 || !r.shouldPreloadStream.Load() {
+		return
+	}
+
+	prev, ok := r.GetPreviousStreamOptions()
+	if !ok || prev == nil || prev.MediaId != mediaId || prev.EpisodeNumber != episodeNumber {
+		return
+	}
+	if prev.PlaybackType != PlaybackTypeExternalPlayerLink || !prev.AutoSelect {
+		return
+	}
+
+	if !r.shouldPreloadStream.CompareAndSwap(true, false) {
+		return
+	}
+
+	nextEpisodeNum := episodeNumber + 1
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+
+		media, animeMetadata, err := r.GetMediaInfo(ctx, mediaId)
+		if err != nil || media == nil {
+			return
+		}
+
+		// Determine whether a next episode actually exists and resolve its AniDB episode key.
+		nextAniDBEpisode := ""
+		ec, ecErr := anime.NewEpisodeCollection(anime.NewEpisodeCollectionOptions{
+			AnimeMetadata:       animeMetadata,
+			Media:               media.ToBaseAnime(),
+			MetadataProviderRef: r.metadataProviderRef,
+		})
+		if ecErr == nil && ec != nil {
+			if nextEp, found := ec.FindEpisodeByNumber(nextEpisodeNum); found && nextEp != nil {
+				nextAniDBEpisode = nextEp.AniDBEpisode
+			} else {
+				// No next episode in this season
+				return
+			}
+		} else {
+			if total := media.GetTotalEpisodeCount(); total > 0 && nextEpisodeNum > total {
+				return
+			}
+			nextAniDBEpisode = strconv.Itoa(nextEpisodeNum)
+		}
+
+		if nextAniDBEpisode == "" {
+			nextAniDBEpisode = strconv.Itoa(nextEpisodeNum)
+		}
+
+		nextOpts := &StartStreamOptions{
+			MediaId:       mediaId,
+			EpisodeNumber: nextEpisodeNum,
+			AniDBEpisode:  nextAniDBEpisode,
+			AutoSelect:    true,
+			ClientId:      prev.ClientId,
+			PlaybackType:  prev.PlaybackType,
+			UserAgent:     prev.UserAgent,
+		}
+		nextOpts.SetMedia(media.ToBaseAnime())
+
+		if err := r.PreloadStream(ctx, nextOpts); err != nil {
+			r.logger.Debug().Err(err).Int("mediaId", mediaId).Int("nextEpisode", nextEpisodeNum).Msg("torrentstream: Continuity-triggered preload did not complete")
+		}
+	}()
 }

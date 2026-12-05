@@ -1,10 +1,18 @@
 package torrentstream
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"seanime/internal/api/anilist"
 	"seanime/internal/api/metadata_provider"
+	"seanime/internal/database/db_bridge"
 	"seanime/internal/database/models"
 	"seanime/internal/events"
 	hibiketorrent "seanime/internal/extension/hibike/torrent"
@@ -13,10 +21,15 @@ import (
 	"seanime/internal/testmocks"
 	"seanime/internal/testutil"
 	"seanime/internal/util"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 	"github.com/samber/mo"
 	"github.com/stretchr/testify/require"
 )
@@ -447,4 +460,217 @@ func newAnimeCollectionEntry(media *anilist.BaseAnime, progress int, status anil
 		Repeat:   new(0),
 		Status:   &status,
 	}
+}
+
+func newLoopbackMultiFileTorrent(t *testing.T, pieceLen int64, files map[string][]byte) (*torrent.Client, *torrent.Torrent, *torrent.Client, *torrent.Torrent) {
+	t.Helper()
+
+	seedDir := t.TempDir()
+	leechDir := t.TempDir()
+
+	var fileInfos []metainfo.FileInfo
+	var combined bytes.Buffer
+	// Deterministic order
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	for i := 0; i < len(names); i++ {
+		for j := i + 1; j < len(names); j++ {
+			if names[j] < names[i] {
+				names[i], names[j] = names[j], names[i]
+			}
+		}
+	}
+
+	rootName := "TestBatch"
+	for _, name := range names {
+		data := files[name]
+		fullPath := filepath.Join(seedDir, rootName, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+		require.NoError(t, os.WriteFile(fullPath, data, 0o644))
+		fileInfos = append(fileInfos, metainfo.FileInfo{
+			Length: int64(len(data)),
+			Path:   []string{name},
+		})
+		combined.Write(data)
+	}
+
+	info := metainfo.Info{
+		Name:        rootName,
+		PieceLength: pieceLen,
+		Files:       fileInfos,
+	}
+	err := info.GeneratePieces(func(fi metainfo.FileInfo) (io.ReadCloser, error) {
+		return os.Open(filepath.Join(seedDir, rootName, filepath.Join(fi.Path...)))
+	})
+	require.NoError(t, err)
+	infoBytes, err := bencode.Marshal(info)
+	require.NoError(t, err)
+	mi := &metainfo.MetaInfo{InfoBytes: infoBytes}
+
+	seedCfg := torrent.TestingConfig(t)
+	seedCfg.Seed = true
+	seedCfg.NoDHT = true
+	seedCfg.DisableUTP = true
+	seedCfg.DisableIPv6 = true
+	seedCfg.MaxAllocPeerRequestDataPerConn = 1 << 20
+	seedCfg.DefaultStorage = storage.NewFile(seedDir)
+	seeder, err := torrent.NewClient(seedCfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { seeder.Close() })
+
+	seedTor, err := seeder.AddTorrent(mi)
+	require.NoError(t, err)
+	<-seedTor.GotInfo()
+	seedTor.VerifyData()
+	require.Eventually(t, func() bool {
+		return seedTor.BytesCompleted() == seedTor.Length()
+	}, 5*time.Second, 10*time.Millisecond)
+
+	leechCfg := torrent.TestingConfig(t)
+	leechCfg.NoDHT = true
+	leechCfg.DisableUTP = true
+	leechCfg.DisableIPv6 = true
+	leechCfg.MaxAllocPeerRequestDataPerConn = 1 << 20
+	leechCfg.DefaultStorage = storage.NewFile(leechDir)
+	leecher, err := torrent.NewClient(leechCfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { leecher.Close() })
+
+	leechTor, err := leecher.AddTorrent(mi)
+	require.NoError(t, err)
+	<-leechTor.GotInfo()
+	require.Eventually(t, func() bool {
+		return leechTor.Piece(0).State().Ok && leechTor.Piece(leechTor.NumPieces()-1).State().Ok
+	}, 2*time.Second, 5*time.Millisecond)
+
+	return seeder, seedTor, leecher, leechTor
+}
+
+func TestReadyToStreamRequiresTrailingMKVPieceAndEliminatesEOFStall(t *testing.T) {
+	const pieceLen = int64(256 * 1024) // 256 KiB
+	ep1 := make([]byte, pieceLen*12)   // 3 MiB (12 pieces)
+	_, err := rand.Read(ep1)
+	require.NoError(t, err)
+
+	seeder, _, leecher, leechTor := newLoopbackMultiFileTorrent(t, pieceLen, map[string][]byte{
+		"Show - 01.mkv": ep1,
+	})
+
+	repo, _, _ := newTorrentstreamTestRepository(t)
+	repo.client.torrentClient = mo.Some(leecher)
+	repo.client.currentTorrent = mo.Some(leechTor)
+	file := leechTor.Files()[0]
+	repo.client.currentFile = mo.Some(file)
+
+	// Before any pieces arrive, not ready.
+	require.False(t, repo.client.readyToStream())
+
+	// Apply our startup prioritization (head + tail at PiecePriorityNow) and connect loopback seeder.
+	file.Download()
+	repo.setPriorityDownloadStrategy(leechTor, file)
+	leechTor.AddClientPeer(seeder)
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	startReady := time.Now()
+	_, waitErr := repo.waitForReadyToStream(waitCtx, "", false, startReady)
+	readyElapsed := time.Since(startReady)
+	require.NoError(t, waitErr)
+	require.True(t, repo.client.readyToStream())
+
+	// Both first pieces AND final MKV piece must be complete before stream URL is sent.
+	require.True(t, leechTor.Piece(0).State().Complete)
+	require.True(t, leechTor.Piece(1).State().Complete)
+	require.True(t, leechTor.Piece(11).State().Complete)
+
+	// Measure HTTP Range latency for libmpv's immediate head + EOF Cues probe.
+	srv := httptest.NewServer(repo.handler)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/stream/Show%20-%2001.mkv", nil)
+	require.NoError(t, err)
+	eofOffset := len(ep1) - 65536
+	req.Header.Set("Range", "bytes="+strconv.Itoa(eofOffset)+"-")
+
+	eofStart := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	eofElapsed := time.Since(eofStart)
+
+	require.NoError(t, err)
+	require.Equal(t, http.StatusPartialContent, resp.StatusCode)
+	require.Equal(t, ep1[eofOffset:], body)
+	require.Less(t, eofElapsed, 250*time.Millisecond, "EOF range probe should serve immediately (ready=%v, eof=%v)", readyElapsed, eofElapsed)
+	t.Logf("Loopback MKV readiness=%v, EOF Cues range latency=%v", readyElapsed, eofElapsed)
+}
+
+func TestActiveBatchReuseRespectsDubFilterChangeAndPreloadPreservesActiveFile(t *testing.T) {
+	const pieceLen = int64(256 * 1024)
+	ep1 := bytes.Repeat([]byte("A"), int(pieceLen*6))
+	ep2 := bytes.Repeat([]byte("B"), int(pieceLen*6))
+
+	_, _, leecher, leechTor := newLoopbackMultiFileTorrent(t, pieceLen, map[string][]byte{
+		"[SubsPlease] Demo Show - 01 (1080p).mkv": ep1,
+		"[SubsPlease] Demo Show - 02 (1080p).mkv": ep2,
+	})
+
+	media := testmocks.NewBaseAnimeBuilder(4242, "Demo Show").WithEpisodes(12).Build()
+	fakeMetadata := testmocks.NewFakeMetadataProviderBuilder().
+		WithAnimeMetadata(media.ID, anime.NewAnimeMetadataFromEpisodeCount(media, []int{1, 2, 3})).
+		Build()
+
+	repo, _, _ := newTorrentstreamTestRepositoryWithMetadataProvider(t, fakeMetadata)
+	repo.platformRef.Set(testmocks.NewFakePlatformBuilder().WithAnime(media).Build())
+	repo.settings = mo.Some(Settings{
+		TorrentstreamSettings: models.TorrentstreamSettings{
+			Enabled:             true,
+			AutoSelect:          true,
+			PreferredResolution: "1080p",
+			PreloadNextStream:   true,
+			DownloadDir:         t.TempDir(),
+		},
+	})
+	repo.client.torrentClient = mo.Some(leecher)
+	repo.client.currentTorrent = mo.Some(leechTor)
+	repo.client.currentFile = mo.Some(leechTor.Files()[0])
+	leechTor.Files()[0].Download()
+	repo.setPriorityDownloadStrategy(leechTor, leechTor.Files()[0])
+
+	origTorrent := &hibiketorrent.AnimeTorrent{
+		Name:     "[SubsPlease] Demo Show - 01-12 (1080p) (Batch)",
+		InfoHash: leechTor.InfoHash().HexString(),
+		IsBatch:  true,
+		Seeders:  100,
+	}
+
+	profileDefault := db_bridge.ResolveAutoSelectProfile(repo.db, media.ID, "1080p")
+	repo.recordAutoSelectedBatch(media.ID, profileDefault, leechTor, origTorrent)
+
+	// 1. Consecutive episode with unchanged profile reuses active batch immediately (0 provider searches).
+	reused, ok := repo.tryReuseActiveBatch(media.ToCompleteAnime(), "2", 2, profileDefault, true)
+	require.True(t, ok)
+	require.NotNil(t, reused)
+	require.Equal(t, leechTor.Files()[1].Path(), reused.File.Path())
+	// Preload on the same batch torrent must NOT deprioritize active Ep 1!
+	require.NotEqual(t, torrent.PiecePriorityNone, leechTor.Piece(0).State().Priority)
+	// Preloaded Ep 2 prioritizes its head & tail, leaving middle pieces unselected.
+	ep2FirstPiece := int(leechTor.Files()[1].Offset() / pieceLen)
+	ep2LastPiece := int((leechTor.Files()[1].Offset() + leechTor.Files()[1].Length() - 1) / pieceLen)
+	require.Equal(t, torrent.PiecePriorityReadahead, leechTor.Piece(ep2FirstPiece).State().Priority)
+	require.Equal(t, torrent.PiecePriorityReadahead, leechTor.Piece(ep2LastPiece).State().Priority)
+
+	// 2. Enabling per-anime English dub filter MUST invalidate active-batch reuse for Japanese-only batch.
+	err := db_bridge.SaveAutoSelectMediaFilter(repo.db, &anime.AutoSelectMediaFilter{
+		MediaId:     media.ID,
+		DubLanguage: "en",
+	})
+	require.NoError(t, err)
+	profileEnDub := db_bridge.ResolveAutoSelectProfile(repo.db, media.ID, "1080p")
+	reusedAfterDub, okAfterDub := repo.tryReuseActiveBatch(media.ToCompleteAnime(), "2", 2, profileEnDub, false)
+	require.False(t, okAfterDub)
+	require.Nil(t, reusedAfterDub)
 }
